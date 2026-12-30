@@ -257,6 +257,19 @@ fn run_erase(args: &Args) -> Result<(), String> {
         return Err("this chip has no flash memory to erase".to_string());
     }
 
+    // The library skips an area without flash silently. That must not look like a success.
+    for (start, end) in &ranges {
+        let has_flash = session
+            .target()
+            .memory_map
+            .iter()
+            .filter_map(MemoryRegion::as_nvm_region)
+            .any(|region| region.range.start < *end && *start < region.range.end);
+        if !has_flash {
+            return Err(format!("this chip has no flash at 0x{start:08x}; nothing was erased"));
+        }
+    }
+
     // The library does not announce the total for a range erase, so we do it.
     let total: u64 = ranges.iter().map(|(start, end)| end - start).sum();
     emit(json!({"event": "plan", "op": "erase", "total": total}));
