@@ -1,9 +1,9 @@
-# Özel Saklanan Klasörler ve Ajan Dosyaları
+# Private folders
 documents/
 .agents/
 .agent/
 
-# C++ / CMake Yapı Çıktıları
+# C++ and CMake build output
 build/
 bin/
 out/
@@ -15,14 +15,14 @@ Makefile
 *.ninja_deps
 *.ninja_log
 
-# Qt Creator & IDE Ayar Dosyaları
+# IDE settings
 *.user
 *.user.*
 .qtcreator/
 .vscode/
 .idea/
 
-# Geçici ve Nesne Dosyaları
+# Object files and binaries
 *.o
 *.obj
 *.exe
@@ -35,11 +35,10 @@ Makefile
 *.ilk
 *.idb
 
-# İşletim Sistemi Geçici Dosyaları
+# Files of the operating system
 Thumbs.db
 Desktop.ini
 .DS_Store
-
 
 # Private notes: only the demo GIF in docs/ is published
 docs/*
