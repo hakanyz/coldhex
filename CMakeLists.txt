@@ -22,6 +22,28 @@ set(CMAKE_AUTOUIC ON)
 
 find_package(Qt6 REQUIRED COMPONENTS Widgets Network)
 
+# ColdHex's own probe drivers (ST-Link, CMSIS-DAP): plain C++, without Qt. Not used by the program
+# yet; they are to replace probe-rs step by step.
+add_library(coldhex_native STATIC
+    src/native/DebugProbe.h
+    src/native/UsbPipe.h
+    src/native/StLinkProbe.h
+    src/native/StLinkProbe.cpp
+    src/native/CmsisDapProbe.h
+    src/native/CmsisDapProbe.cpp
+    src/native/ArmTarget.h
+    src/native/ArmTarget.cpp
+)
+set_target_properties(coldhex_native PROPERTIES AUTOMOC OFF AUTORCC OFF AUTOUIC OFF)
+target_compile_options(coldhex_native PRIVATE -Wall -Wextra)
+if(WIN32)
+    target_sources(coldhex_native PRIVATE src/native/UsbPipeWindows.cpp)
+    target_compile_definitions(coldhex_native PRIVATE UNICODE _UNICODE NOMINMAX)
+    target_link_libraries(coldhex_native PUBLIC winusb setupapi cfgmgr32 ole32)
+else()
+    target_sources(coldhex_native PRIVATE src/native/UsbPipeStub.cpp)
+endif()
+
 set(SOURCES
     src/app/main.cpp
     src/ui/MainWindow.cpp
@@ -247,6 +269,16 @@ option(COLDHEX_BUILD_TESTS "Build unit tests" ON)
 if(COLDHEX_BUILD_TESTS)
     enable_testing()
     find_package(Qt6 REQUIRED COMPONENTS Test)
+
+    add_executable(tst_nativeprobe tests/tst_nativeprobe.cpp)
+    target_include_directories(tst_nativeprobe PRIVATE src)
+    target_link_libraries(tst_nativeprobe PRIVATE coldhex_native Qt6::Core Qt6::Test)
+    add_test(NAME tst_nativeprobe COMMAND tst_nativeprobe)
+
+    # Needs a probe and a board, so it is only built on request and is not run by ctest.
+    add_executable(hardware_nativeprobe EXCLUDE_FROM_ALL tests/hardware_nativeprobe.cpp)
+    target_include_directories(hardware_nativeprobe PRIVATE src)
+    target_link_libraries(hardware_nativeprobe PRIVATE coldhex_native)
 
     add_executable(tst_flashcoordinator
         tests/tst_flashcoordinator.cpp

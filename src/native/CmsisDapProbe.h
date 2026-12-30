@@ -1,0 +1,60 @@
+#pragma once
+
+#include "DebugProbe.h"
+#include "UsbPipe.h"
+
+#include <memory>
+#include <vector>
+
+namespace native {
+
+// CMSIS-DAP v2 probes (USB bulk), after ARM's public CMSIS-DAP specification.
+// CMSIS-DAP v1 (USB HID) is not supported yet.
+class CmsisDapProbe : public DebugProbe {
+public:
+    CmsisDapProbe(std::unique_ptr<UsbPipe> pipe, const std::string& usbName);
+    ~CmsisDapProbe() override;
+
+    std::string name() const override { return m_name; }
+    std::string firmware() const override { return m_firmware; }
+    std::optional<double> targetVoltage() override { return std::nullopt; }  // no such command
+    uint32_t setSpeed(uint32_t khz) override;
+    void attach() override;
+    void detach() override;
+    void setReset(bool asserted) override;
+
+    uint32_t readDp(uint8_t address) override;
+    void writeDp(uint8_t address, uint32_t value) override;
+    uint32_t readAp(uint8_t ap, uint8_t address) override;
+    void writeAp(uint8_t ap, uint8_t address, uint32_t value) override;
+    void readMemory(uint32_t address, uint32_t* words, size_t count) override;
+    void writeMemory(uint32_t address, const uint32_t* words, size_t count) override;
+
+private:
+    using Bytes = std::vector<uint8_t>;
+
+    // Sends a command; the answer must start with the same command byte and have `minimumSize` bytes.
+    // `expectedSize` is needed for answers that can be longer than one USB packet.
+    Bytes command(const Bytes& request, size_t minimumSize, size_t expectedSize = 0);
+    void expectOk(const Bytes& request, const char* what);
+    std::string infoText(uint8_t id);
+    void connectPort();
+    void sendBits(const Bytes& bits, int count);
+    // One register access; `request` is the request byte of DAP_Transfer.
+    uint32_t transfer(uint8_t request, uint32_t value);
+    void checkAcknowledge(uint8_t answer);
+    void selectBank(uint8_t ap, uint8_t address);
+    void prepareMemoryAccess(uint32_t address);
+
+    std::unique_ptr<UsbPipe> m_pipe;
+    std::string m_name;
+    std::string m_firmware;
+    size_t m_packetSize = 64;
+    uint32_t m_speedKhz = 1000;
+    bool m_portOpen = false;
+    std::optional<uint32_t> m_select;  // the DP SELECT value the chip has now
+    bool m_wordAccess = false;         // AP 0 is set to 32-bit access with counting addresses
+    std::optional<uint32_t> m_nextAddress;  // where the chip's own address counter stands
+};
+
+}  // namespace native
