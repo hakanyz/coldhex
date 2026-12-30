@@ -34,8 +34,11 @@ public:
     ArmTarget& operator=(const ArmTarget&) = delete;
 
     ConnectReport connect(ConnectMode mode);
-    // Lets the program run and ends the debug session.
+    // Ends the debug session. The program runs on, unless leaveHalted() was called or the chip was
+    // already in the hands of a debugger when a Normal connect found it: then nothing changes.
     void disconnect();
+    // Keeps the chip stopped after disconnect(), until the next reset.
+    void leaveHalted() { m_leaveAsIs = true; }
 
     bool isHalted();
     void halt();
@@ -72,6 +75,7 @@ private:
 
     DebugProbe& m_probe;
     bool m_connected = false;
+    bool m_leaveAsIs = false;
 };
 
 }  // namespace native

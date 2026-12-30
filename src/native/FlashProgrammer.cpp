@@ -8,6 +8,7 @@ namespace native {
 namespace {
 
 constexpr uint32_t kStackSize = 1024;
+constexpr uint32_t kSmallestStack = 512;  // for chips with very little RAM
 constexpr uint32_t kBreakpoints = 0xBE00BE00;  // two BKPT instructions
 constexpr uint32_t kVerifyBlock = 16 * 1024;
 
@@ -33,18 +34,20 @@ std::string hex(uint32_t value) {
 
 FlashProgrammer::FlashProgrammer(ArmTarget& target, const FlashAlgorithm& algorithm, RamArea ram)
     : m_target(target), m_probe(target.probe()), m_algorithm(algorithm) {
-    // breakpoint | code and variables | page buffer 1 | page buffer 2 | stack
-    const uint32_t start = alignUp(ram.start, 8);
-    m_returnAddress = start;
-    m_codeAddress = start + 8;
-    m_buffers[0] = alignUp(m_codeAddress + uint32_t(algorithm.code.size()), 8);
-    m_buffers[1] = m_buffers[0] + algorithm.pageSize;
+    // code and variables | breakpoint | page buffer 1 | page buffer 2 | stack
+    m_codeAddress = algorithm.loadAddress ? *algorithm.loadAddress : alignUp(ram.start, 8);
+    m_returnAddress = alignUp(m_codeAddress + uint32_t(algorithm.code.size()), 8);
+    m_buffers[0] = m_returnAddress + 8;
 
     const uint64_t ramEnd = uint64_t(ram.start) + ram.size;
-    const uint32_t stackSize = kStackSize;
-    if (uint64_t(m_buffers[1]) + algorithm.pageSize + stackSize > ramEnd) m_buffers[1] = m_buffers[0];
-    m_stackTop = alignUp(m_buffers[1] + algorithm.pageSize, 8) + stackSize;
-    if (m_stackTop > ramEnd) {
+    const uint32_t stack = std::max(algorithm.stackSize, kStackSize);
+    const uint32_t smallStack = algorithm.stackSize != 0 ? algorithm.stackSize : kSmallestStack;
+    const auto fits = [&](uint32_t buffers, uint32_t stackSize) {
+        m_buffers[1] = m_buffers[0] + (buffers - 1) * algorithm.pageSize;
+        m_stackTop = alignUp(m_buffers[1] + algorithm.pageSize, 8) + alignUp(stackSize, 8);
+        return m_codeAddress >= ram.start && m_stackTop <= ramEnd;
+    };
+    if (!fits(2, stack) && !fits(1, stack) && !fits(1, smallStack)) {
         throw ProbeError(ProbeError::Kind::Unsupported, "the RAM of the chip is too small for its flash algorithm");
     }
 }
@@ -81,13 +84,13 @@ void FlashProgrammer::begin(Function function) {
         }
     }
     // The clock argument is 0: the chip has just been restarted and runs from its own oscillator.
-    if (call(m_algorithm.init, m_algorithm.flashStart, 0, uint32_t(function), 3000) != 0) {
+    if (m_algorithm.init && call(*m_algorithm.init, m_algorithm.flashStart, 0, uint32_t(function), 3000) != 0) {
         throw ProbeError(ProbeError::Kind::Flash, "the flash algorithm could not prepare the chip");
     }
 }
 
 void FlashProgrammer::end(Function function) {
-    if (call(m_algorithm.uninit, uint32_t(function), 0, 0, 3000) != 0) {
+    if (m_algorithm.uninit && call(*m_algorithm.uninit, uint32_t(function), 0, 0, 3000) != 0) {
         throw ProbeError(ProbeError::Kind::Flash, "the flash algorithm could not finish its work");
     }
 }

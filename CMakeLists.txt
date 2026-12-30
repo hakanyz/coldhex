@@ -22,8 +22,8 @@ set(CMAKE_AUTOUIC ON)
 
 find_package(Qt6 REQUIRED COMPONENTS Widgets Network)
 
-# ColdHex's own probe drivers (ST-Link, CMSIS-DAP): plain C++, without Qt. Not used by the program
-# yet; they are to replace probe-rs step by step.
+# ColdHex's own probe drivers (ST-Link, CMSIS-DAP): plain C++, without Qt. NativeEngine uses them;
+# they are to replace probe-rs step by step.
 add_library(coldhex_native STATIC
     src/native/DebugProbe.h
     src/native/UsbPipe.h
@@ -99,6 +99,12 @@ set(SOURCES
     src/engine/JLinkEngine.cpp
     src/engine/RoutingEngine.h
     src/engine/RoutingEngine.cpp
+    src/engine/NativeEngine.h
+    src/engine/NativeEngine.cpp
+    src/core/ChipDatabase.h
+    src/core/ChipDatabase.cpp
+    src/core/YamlNode.h
+    src/core/YamlNode.cpp
     src/engine/ProbeRsLocator.cpp
     src/engine/UsbScanner.h
     src/engine/UsbScanner.cpp
@@ -154,11 +160,20 @@ if(CHIP_YAMLS)
     )
 endif()
 
+# Chip data for ColdHex's own engine (see resources/targets/README.md).
+file(GLOB TARGET_YAMLS CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/resources/targets/*.yaml)
+qt_add_resources(coldhex "native_targets"
+    PREFIX "/targets"
+    BASE "${CMAKE_CURRENT_SOURCE_DIR}/resources/targets"
+    FILES ${TARGET_YAMLS}
+)
+
 target_include_directories(coldhex PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/src
 )
 
 target_link_libraries(coldhex PRIVATE
+    coldhex_native
     Qt6::Widgets
     Qt6::Network
 )
@@ -295,12 +310,56 @@ if(COLDHEX_BUILD_TESTS)
     target_link_libraries(tst_chippack PRIVATE coldhex_native Qt6::Core Qt6::Test)
     add_test(NAME tst_chippack COMMAND tst_chippack)
 
+    add_executable(tst_chipdatabase
+        tests/tst_chipdatabase.cpp
+        src/core/ChipDatabase.h
+        src/core/ChipDatabase.cpp
+        src/core/YamlNode.h
+        src/core/YamlNode.cpp
+    )
+    target_include_directories(tst_chipdatabase PRIVATE src)
+    target_compile_definitions(tst_chipdatabase PRIVATE COLDHEX_RESOURCES="${CMAKE_CURRENT_SOURCE_DIR}/resources")
+    target_link_libraries(tst_chipdatabase PRIVATE coldhex_native Qt6::Core Qt6::Test)
+    add_test(NAME tst_chipdatabase COMMAND tst_chipdatabase)
+
+    add_executable(tst_nativeengine
+        tests/tst_nativeengine.cpp
+        src/engine/IProgrammerEngine.h
+        src/engine/NativeEngine.h
+        src/engine/NativeEngine.cpp
+        src/engine/ConnectionAdvice.h
+        src/engine/ConnectionAdvice.cpp
+        src/core/ChipDatabase.h
+        src/core/ChipDatabase.cpp
+        src/core/YamlNode.h
+        src/core/YamlNode.cpp
+        src/core/HexParser.h
+        src/core/HexParser.cpp
+    )
+    target_include_directories(tst_nativeengine PRIVATE src)
+    target_compile_definitions(tst_nativeengine PRIVATE COLDHEX_RESOURCES="${CMAKE_CURRENT_SOURCE_DIR}/resources")
+    target_link_libraries(tst_nativeengine PRIVATE coldhex_native Qt6::Core Qt6::Test)
+    add_test(NAME tst_nativeengine COMMAND tst_nativeengine)
+
     # These need a probe and a board, so they are only built on request and are not run by ctest.
     foreach(name hardware_nativeprobe hardware_nativeflash)
         add_executable(${name} EXCLUDE_FROM_ALL tests/${name}.cpp)
         target_include_directories(${name} PRIVATE src)
         target_link_libraries(${name} PRIVATE coldhex_native)
     endforeach()
+    add_executable(hardware_nativeengine EXCLUDE_FROM_ALL
+        tests/hardware_nativeengine.cpp
+        src/engine/IProgrammerEngine.h
+        src/engine/NativeEngine.h
+        src/engine/NativeEngine.cpp
+        src/engine/ConnectionAdvice.cpp
+        src/core/ChipDatabase.cpp
+        src/core/YamlNode.cpp
+        src/core/HexParser.cpp
+    )
+    target_include_directories(hardware_nativeengine PRIVATE src)
+    target_compile_definitions(hardware_nativeengine PRIVATE COLDHEX_RESOURCES="${CMAKE_CURRENT_SOURCE_DIR}/resources")
+    target_link_libraries(hardware_nativeengine PRIVATE coldhex_native Qt6::Core)
     target_sources(hardware_nativeflash PRIVATE src/core/ChipPack.cpp)
     target_link_libraries(hardware_nativeflash PRIVATE Qt6::Core)
 

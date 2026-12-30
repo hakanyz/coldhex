@@ -55,6 +55,40 @@ private slots:
         QVERIFY(probeRs.commands.isEmpty());
     }
 
+    void theNativeEngineIsUsedOnlyWhenSwitchedOn() {
+        MockEngine probeRs, jlink, native;
+        RoutingEngine router(&probeRs, &jlink, nullptr, &native);
+        router.configureTarget(settingsFor("0483:3748"));
+        router.eraseTarget();
+        QCOMPARE(probeRs.commands, (QStringList{"erase"}));
+
+        router.setNativeEnabled(true);  // not while an operation runs
+        QVERIFY(!router.usesNative());
+        probeRs.finish(true);
+        router.setNativeEnabled(true);
+        QVERIFY(router.usesNative());
+        QCOMPARE(native.configured.size(), 1);  // it knows the chip without a new configureTarget()
+        router.eraseTarget();
+        QCOMPARE(native.commands, (QStringList{"erase"}));
+        native.finish(true);
+
+        // A J-Link keeps its engine, and Lock and Unlock their recipes in probe-rs.
+        probeRs.commands.clear();
+        router.unlockTarget();
+        QCOMPARE(native.commands, (QStringList{"erase"}));
+        QCOMPARE(probeRs.commands, (QStringList{"unlock"}));
+        QVERIFY(router.isBusy());
+        probeRs.finish(true);
+        QVERIFY(!router.isBusy());
+        router.configureTarget(settingsFor("1366:0101"));
+        QVERIFY(!router.usesNative());
+        QVERIFY(router.usesJLink());
+
+        router.configureTarget(settingsFor("0483:3748"));
+        router.setNativeEnabled(false);
+        QVERIFY(!router.usesNative());
+    }
+
     void everyKindOfCommandIsPassedOn() {
         MockEngine probeRs, jlink;
         RoutingEngine router(&probeRs, &jlink);

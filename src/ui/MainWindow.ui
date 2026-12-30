@@ -222,6 +222,8 @@
     <addaction name="actionRefreshProbes"/>
     <addaction name="actionAddChipFile"/>
     <addaction name="actionClearChipFiles"/>
+    <addaction name="separator"/>
+    <addaction name="actionNativeEngine"/>
    </widget>
    <widget class="QMenu" name="menuView">
     <property name="title">
@@ -749,6 +751,17 @@
   <action name="actionClearChipFiles">
    <property name="text">
     <string>Remove Custom Chip Files</string>
+   </property>
+  </action>
+  <action name="actionNativeEngine">
+   <property name="checkable">
+    <bool>true</bool>
+   </property>
+   <property name="text">
+    <string>Use ColdHex's Own Engine (Beta)</string>
+   </property>
+   <property name="toolTip">
+    <string>Talk to ST-Link and CMSIS-DAP v2 probes directly instead of through probe-rs (SWD only)</string>
    </property>
   </action>
   <action name="actionRefreshProbes">

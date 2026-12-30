@@ -96,8 +96,11 @@ ConnectReport ArmTarget::connect(ConnectMode mode) {
     if (mode == ConnectMode::Normal) {
         m_probe.attach();
         m_connected = true;
+        // Somebody left the chip in debug mode, most likely stopped on purpose.
+        m_leaveAsIs = (m_probe.readWord(DHCSR) & C_DEBUGEN) != 0;
         enableDebug();
     } else {
+        m_leaveAsIs = false;
         {
             ResetHold hold(m_probe);
             std::this_thread::sleep_for(kResetSettle);
@@ -126,7 +129,8 @@ void ArmTarget::disconnect() {
     m_connected = false;
     try {
         changeCatches(0, VC_CORERESET | VC_HARDERR);
-        m_probe.writeWord(DHCSR, DHCSR_KEY);  // no halt request, debugging off: the program runs
+        // No halt request and debugging off: the program runs.
+        if (!m_leaveAsIs) m_probe.writeWord(DHCSR, DHCSR_KEY);
     } catch (const ProbeError&) {
         // The chip no longer answers. The probe still has to be released.
     }
@@ -239,6 +243,7 @@ void ArmTarget::run() {
 }
 
 void ArmTarget::reset() {
+    m_leaveAsIs = false;
     changeCatches(0, VC_CORERESET | VC_HARDERR);
     // A chip that is halted now would stay halted after the restart.
     run();
@@ -251,6 +256,7 @@ void ArmTarget::reset() {
 }
 
 void ArmTarget::resetAndHalt() {
+    m_leaveAsIs = false;
     enableDebug();
     changeCatches(VC_CORERESET, 0);
     m_probe.readWord(DHCSR);  // clears S_RESET_ST

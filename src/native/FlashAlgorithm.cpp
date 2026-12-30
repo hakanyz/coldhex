@@ -166,27 +166,30 @@ FlashAlgorithm FlashAlgorithm::fromFlm(const std::vector<uint8_t>& data) {
     result.emptyValue = file.u8(*at + 148);
     result.programTimeoutMs = file.u32(*at + 152);
     result.eraseTimeoutMs = file.u32(*at + 156);
-    if (result.flashSize == 0 || result.flashSize > 0xFFFFFFFFu - result.flashStart) invalid("strange flash size");
-    if (result.pageSize == 0 || result.pageSize % 4 != 0) invalid("strange page size");
 
     // The list names a sector size and the offset from which on it applies.
-    struct Group { uint32_t size; uint32_t offset; };
-    std::vector<Group> groups;
-    for (int i = 0; i < 512; ++i) {
-        const Group g{file.u32(*at + 160 + 8 * i), file.u32(*at + 164 + 8 * i)};
+    std::vector<SectorGroup> groups;
+    for (uint32_t i = 0; i < 512; ++i) {
+        const SectorGroup g{file.u32(*at + 160 + 8 * i), file.u32(*at + 164 + 8 * i)};
         if (g.size == kEndOfList && g.offset == kEndOfList) break;
-        if (g.size == 0 || (groups.empty() ? g.offset != 0 : g.offset <= groups.back().offset)) invalid("broken sector list");
         groups.push_back(g);
     }
-    if (groups.empty()) invalid("no sectors");
-    for (size_t i = 0; i < groups.size(); ++i) {
-        const uint32_t end = std::min(i + 1 < groups.size() ? groups[i + 1].offset : result.flashSize, result.flashSize);
-        if (end > groups[i].offset && (end - groups[i].offset) / groups[i].size > 1000000) invalid("too many sectors");
-        for (uint64_t offset = groups[i].offset; offset < end; offset += groups[i].size) {
-            result.sectors.push_back({result.flashStart + uint32_t(offset), groups[i].size});
-        }
-    }
+    result.setSectors(groups);
     return result;
+}
+
+void FlashAlgorithm::setSectors(const std::vector<SectorGroup>& groups) {
+    if (flashSize == 0 || flashSize > 0xFFFFFFFFu - flashStart) invalid("strange flash size");
+    if (pageSize == 0 || pageSize % 4 != 0) invalid("strange page size");
+    if (groups.empty()) invalid("no sectors");
+    sectors.clear();
+    for (size_t i = 0; i < groups.size(); ++i) {
+        const SectorGroup& g = groups[i];
+        if (g.size == 0 || (i == 0 ? g.offset != 0 : g.offset <= groups[i - 1].offset)) invalid("broken sector list");
+        const uint32_t end = std::min(i + 1 < groups.size() ? groups[i + 1].offset : flashSize, flashSize);
+        if (end > g.offset && (end - g.offset) / g.size > 1000000) invalid("too many sectors");
+        for (uint64_t offset = g.offset; offset < end; offset += g.size) sectors.push_back({flashStart + uint32_t(offset), g.size});
+    }
 }
 
 void FlashAlgorithm::restrictTo(uint32_t start, uint32_t size) {

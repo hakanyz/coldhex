@@ -70,7 +70,8 @@ MainWindow::MainWindow(QWidget *parent)
       ui(new Ui::MainWindow),
       m_probeRsEngine(new ProbeRsEngine(this)),
       m_jlinkEngine(makeJLinkEngine(m_probeRsEngine, this)),
-      m_engine(new RoutingEngine(m_probeRsEngine, m_jlinkEngine, this)),
+      m_nativeEngine(NativeEngine::isAvailable() ? new NativeEngine({":/targets", ":/chips"}, this) : nullptr),
+      m_engine(new RoutingEngine(m_probeRsEngine, m_jlinkEngine, this, m_nativeEngine)),
       m_coordinator(new FlashCoordinator(m_engine, this)),
       m_memoryModel(new HexMemoryModel(this))
 {
@@ -141,6 +142,8 @@ MainWindow::MainWindow(QWidget *parent)
     connect(ui->actionExit, &QAction::triggered, this, &QWidget::close);
     connect(ui->actionRefreshProbes, &QAction::triggered, this, [this]() { m_probeSelector->refresh(true); });
     connect(ui->actionAddChipFile, &QAction::triggered, m_chipSelector, &ChipSelector::addChipFile);
+    ui->actionNativeEngine->setVisible(m_nativeEngine != nullptr);
+    connect(ui->actionNativeEngine, &QAction::toggled, this, &MainWindow::onNativeEngineToggled);
     connect(ui->actionSystemCheck, &QAction::triggered, this, &MainWindow::onSystemCheckTriggered);
     connect(ui->actionWiringGuide, &QAction::triggered, this, &MainWindow::onWiringGuideTriggered);
     connect(ui->actionCancel, &QAction::triggered, this, &MainWindow::onCancelTriggered);
@@ -250,6 +253,7 @@ void MainWindow::restoreSettings() {
     ui->checkVerifyAfterFlash->setChecked(s.verifyAfterFlash);
     ui->checkResetAfterFlash->setChecked(s.resetAfterFlash);
     ui->checkConnectUnderReset->setChecked(s.connectUnderReset);
+    ui->actionNativeEngine->setChecked(s.useNativeEngine && m_nativeEngine);
     ui->editSlot1Path->setText(s.slot1Path);
     if (!s.slot1Address.isEmpty()) ui->editSlot1Address->setText(s.slot1Address);
     if (!s.slot2Address.isEmpty()) ui->editSlot2Address->setText(s.slot2Address);
@@ -276,6 +280,7 @@ void MainWindow::saveSettings() {
     s.verifyAfterFlash = ui->checkVerifyAfterFlash->isChecked();
     s.resetAfterFlash = ui->checkResetAfterFlash->isChecked();
     s.connectUnderReset = ui->checkConnectUnderReset->isChecked();
+    s.useNativeEngine = ui->actionNativeEngine->isChecked();
     s.geometry = saveGeometry();
     s.windowState = saveState();
 
@@ -395,6 +400,7 @@ void MainWindow::updateUiState() {
     ui->actionVerify->setEnabled(!busy);
     ui->actionResetTarget->setEnabled(!busy);
     ui->actionCancel->setEnabled(busy);
+    ui->actionNativeEngine->setEnabled(!busy);
     if (m_comboProfile) m_comboProfile->setEnabled(!busy);
 }
 
@@ -1328,6 +1334,12 @@ void MainWindow::onProbeInspected(const QString& selector, const ProbeDetails& d
     } else {
         appendLog("WARNING", QString("Probe %1: could not read its details: %2").arg(selector, error));
     }
+}
+
+void MainWindow::onNativeEngineToggled(bool enabled) {
+    m_engine->setNativeEnabled(enabled);
+    appendLog("INFO", enabled ? "ColdHex's own engine (beta) is used for ST-Link and CMSIS-DAP probes. Lock and Unlock still use probe-rs."
+                              : "probe-rs is used for ST-Link and CMSIS-DAP probes.");
 }
 
 void MainWindow::onEngineDisconnected() {

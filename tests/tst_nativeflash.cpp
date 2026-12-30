@@ -159,7 +159,7 @@ private:
         }
     }
     void execute() {
-        const uint32_t function = registers[15] - (kRam + 8);
+        const uint32_t function = registers[15] - kRam;
         const uint32_t address = registers[0];
         registers[0] = 0;
         if (function == 0x10) {
@@ -216,7 +216,7 @@ private slots:
         QCOMPARE(int(a.code.size()), 68);
         QCOMPARE(a.code[0x40], uint8_t(0xAA));
         QCOMPARE(a.staticData, 0x40u);
-        QCOMPARE(a.init, 0u);
+        QCOMPARE(*a.init, 0u);
         QCOMPARE(a.programPage, 0x18u);
         QVERIFY(!a.eraseChip);
         QCOMPARE(int(a.sectors.size()), 6);
@@ -288,7 +288,7 @@ private slots:
         const std::vector<FirmwareSegment> firmware{{0x08000000, pattern(9000, 3)}};
         programmer.program(firmware);
         programmer.verify(firmware);
-        QCOMPARE(errorOf([&] { FlashProgrammer(target, FlashAlgorithm::fromFlm(makeFlm()), {kRam, 2048}); }),
+        QCOMPARE(errorOf([&] { FlashProgrammer(target, FlashAlgorithm::fromFlm(makeFlm()), {kRam, 1536}); }),
                  ProbeError::Kind::Unsupported);
     }
 

@@ -16,6 +16,8 @@
 #include "core/FileWatcher.h"
 #include "engine/ProbeRsEngine.h"
 #include "engine/JLinkEngine.h"
+#include "engine/NativeEngine.h"
+#include "engine/RoutingEngine.h"
 #include "engine/ProbeInspector.h"
 #include <QSet>
 #include "HexMemoryModel.h"
@@ -81,6 +83,7 @@ private slots:
     void askCapabilities();
     void startUnlock();
     void onEngineDisconnected();
+    void onNativeEngineToggled(bool enabled);
     void onProbesListed(const QStringList& selectors);
     void onProbeInspected(const QString& selector, const ProbeDetails& details, bool ok, const QString& error);
     void onSequenceStarted();
@@ -139,7 +142,8 @@ private:
     Ui::MainWindow *ui;
     ProbeRsEngine *m_probeRsEngine;
     JLinkEngine *m_jlinkEngine;  // null when SEGGER's J-Link software is not installed
-    IProgrammerEngine *m_engine;  // routes to one of the two
+    NativeEngine *m_nativeEngine;  // null on systems it does not support
+    RoutingEngine *m_engine;  // routes to one of them
     FlashCoordinator *m_coordinator;
     HexMemoryModel *m_memoryModel;
     ConsoleDock* m_console = nullptr;

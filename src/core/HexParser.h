@@ -3,13 +3,21 @@
 #include "FirmwareTarget.h"
 #include <QString>
 #include <QByteArray>
+#include <QList>
 #include <cstdint>
+
+// Bytes that follow each other without a gap.
+struct HexSegment {
+    uint32_t address = 0;
+    QByteArray data;
+};
 
 struct HexParseResult {
     bool success = false;
     uint32_t baseAddress = 0;
     uint32_t size = 0;
-    QByteArray data;
+    QByteArray data;  // from baseAddress on, gaps filled with 0xFF; empty when larger than 16 MiB
+    QList<HexSegment> segments;  // the same without the gaps, by address
     QString errorMessage;
 };
 

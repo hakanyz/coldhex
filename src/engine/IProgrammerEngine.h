@@ -67,6 +67,8 @@ public:
     // Checks quietly in the background whether the connected target still answers. If it does
     // not, the connection is closed and disconnected() is emitted.
     virtual void checkTargetConnection() {}
+    // Waits until a background check that may be running has let go of the probe.
+    virtual void waitUntilProbeIsFree() {}
 
     virtual void eraseTarget(bool fullErase = true) = 0;
     // Removes the read-out protection (level 1). The chip erases its whole flash while it does so.

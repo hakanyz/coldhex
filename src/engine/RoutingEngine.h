@@ -7,13 +7,21 @@
 // J-Link software is installed (the J-Link engine is then null otherwise). The signals of both
 // engines are passed on, so the rest of the program sees one engine.
 //
+// When setNativeEnabled(true) was called, ColdHex's own engine takes the place of probe-rs for all
+// probes but J-Links. Lock and Unlock still go to probe-rs then.
+//
 // The probe list and the chip list always come from probe-rs.
 class RoutingEngine : public IProgrammerEngine {
     Q_OBJECT
 
 public:
-    // Neither engine is owned; `jlink` may be null.
-    RoutingEngine(IProgrammerEngine* probeRs, IProgrammerEngine* jlink, QObject* parent = nullptr);
+    // No engine is owned; `jlink` and `native` may be null.
+    RoutingEngine(IProgrammerEngine* probeRs, IProgrammerEngine* jlink, QObject* parent = nullptr,
+                  IProgrammerEngine* native = nullptr);
+
+    // Not while an operation runs. Closes a connection when the engine changes.
+    void setNativeEnabled(bool enabled);
+    bool usesNative() const;
 
     void configureTarget(const TargetSettings& settings) override;
     ChipMemoryMap queryMemoryMap(const QString& chipName, const QString& chipDescriptionPath) override;
@@ -46,5 +54,8 @@ private:
 
     IProgrammerEngine* m_probeRs;
     IProgrammerEngine* m_jlink;
+    IProgrammerEngine* m_native;
+    bool m_nativeEnabled = false;
     IProgrammerEngine* m_active;
+    TargetSettings m_settings;  // the last ones, for Lock and Unlock
 };
