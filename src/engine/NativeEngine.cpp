@@ -2,6 +2,7 @@
 #include "ConnectionAdvice.h"
 #include "core/HexParser.h"
 #include "native/CmsisDapProbe.h"
+#include "native/ReadProtection.h"
 #include "native/StLinkProbe.h"
 #include <QFile>
 #include <QFileInfo>
@@ -80,6 +81,47 @@ struct NativeEngine::Session {
     std::optional<DatabaseChip> chip;
     QString chipError;
     int lastPercent = -1;
+    std::optional<int> protection;
+
+    native::ConnectReport connect() {
+        return target.connect(settings.connectUnderReset ? native::ConnectMode::UnderReset : native::ConnectMode::Normal);
+    }
+
+    // After Lock and Unlock. The change is made; a chip that does not answer now needs new power.
+    void restart() {
+        try {
+            target.reset();
+        } catch (const ProbeError& error) {
+            if (error.kind() == ProbeError::Kind::Usb) throw;
+        }
+    }
+
+    // The protection level, or empty when it cannot be told for this chip.
+    std::optional<int> readProtection() {
+        const auto method = native::ReadProtection::forChip(settings.chipName.toStdString());
+        if (!method) return std::nullopt;
+        try {
+            return method->level(probe);
+        } catch (const ProbeError& error) {
+            // Most likely another chip than the selected one, without this register.
+            if (meansConnectionLost(error.kind())) throw;
+            return std::nullopt;
+        }
+    }
+
+    // Says clearly why the flash cannot be used, instead of failing somewhere in the middle.
+    void refuseWhenProtected() {
+        const int level = readProtection().value_or(0);
+        if (level == 1) {
+            throw ProbeError(ProbeError::Kind::Protected,
+                             "The chip is locked (read protection level 1): its flash cannot be read or written. "
+                             "Unlock removes the protection and erases the whole flash.");
+        }
+        if (level == 2) {
+            throw ProbeError(ProbeError::Kind::Protected,
+                             "The chip is locked for good (read protection level 2). It cannot be read or written any more.");
+        }
+    }
 
     const DatabaseChip& chipData() const {
         if (!chip) throw ProbeError(ProbeError::Kind::Unsupported, chipError.toStdString());
@@ -226,9 +268,10 @@ NativeEngine::Outcome NativeEngine::run(const TargetSettings& settings, const Wo
         const std::unique_ptr<native::DebugProbe> probe = openProbe(settings.probeId);
         probe->setSpeed(settings.speedKhz);
         native::ArmTarget target(*probe);
-        Session session{*this, settings, *probe, target, std::move(chip), chipError};
+        Session session{*this, settings, *probe, target, std::move(chip), chipError, -1, std::nullopt};
         work(session);
         target.disconnect();
+        outcome.protection = session.protection;
         outcome.ok = true;
     } catch (const ProbeError& error) {
         outcome.error = QString::fromUtf8(error.what());
@@ -273,6 +316,8 @@ void NativeEngine::finish(const QString& action, bool connecting, const Outcome&
     emit progressChanged(outcome.ok ? 100 : 0, message);
     emit logMessage(message, outcome.ok ? EngineLogLevel::Success : EngineLogLevel::Error);
     emit operationFinished(outcome.ok, message);
+    // Last, because the window may ask the user something now.
+    if (connecting && outcome.ok && outcome.protection) emit protectionDetected(*outcome.protection);
 }
 
 void NativeEngine::refuse(const QString& reason) {
@@ -291,13 +336,13 @@ bool NativeEngine::connectTarget(const QString& chipName, uint32_t speedKhz, con
     start(QString("Connecting to target: %1 (%2 kHz)").arg(chipName).arg(speedKhz), true, [](Session& s) {
         s.engine.log(QString("ColdHex engine: %1, firmware %2").arg(QString::fromStdString(s.probe.name()),
                                                                     QString::fromStdString(s.probe.firmware())), EngineLogLevel::Info);
-        const bool underReset = s.settings.connectUnderReset;
-        const native::ConnectReport report = s.target.connect(underReset ? native::ConnectMode::UnderReset : native::ConnectMode::Normal);
+        const native::ConnectReport report = s.connect();
         s.engine.log(QString("%1, debug port %2").arg(QString::fromStdString(report.core), hex(report.debugPortId)), EngineLogLevel::Info);
-        if (underReset && !report.resetPinWorks) {
+        if (s.settings.connectUnderReset && !report.resetPinWorks) {
             s.engine.log("Pulling the reset pin had no effect (is NRST connected?). The chip was restarted through the "
                          "debug port instead.", EngineLogLevel::Warning);
         }
+        s.protection = s.readProtection();
         if (!s.chip) s.engine.log(s.chipError + " Its flash cannot be erased or written.", EngineLogLevel::Warning);
     });
     return true;
@@ -340,7 +385,8 @@ void NativeEngine::eraseTarget(bool) {
             s.progress(stepName(step), done, total);
             return true;
         });
-        s.target.connect(s.settings.connectUnderReset ? native::ConnectMode::UnderReset : native::ConnectMode::Normal);
+        s.connect();
+        s.refuseWhenProtected();
         programmer.eraseAll();
         s.target.resetAndHalt();
     });
@@ -355,7 +401,10 @@ void NativeEngine::programFile(const QString& filePath, uint32_t baseAddress, bo
     start(QString("Flashing: %1").arg(QFileInfo(filePath).fileName()), false, [firmware, verify](Session& s) {
         bool connected = false;
         s.forEachFlash(firmware, verify ? 3 : 2, [&](native::FlashProgrammer& programmer, const std::vector<native::FirmwareSegment>& part) {
-            if (!connected) s.target.connect(s.settings.connectUnderReset ? native::ConnectMode::UnderReset : native::ConnectMode::Normal);
+            if (!connected) {
+                s.connect();
+                s.refuseWhenProtected();
+            }
             connected = true;
             programmer.program(part);
             if (verify) programmer.verify(part);
@@ -373,7 +422,8 @@ void NativeEngine::verifyFile(const QString& filePath, uint32_t baseAddress) {
     if (firmware.empty()) return refuse(error);
 
     start(QString("Verifying: %1").arg(QFileInfo(filePath).fileName()), false, [firmware](Session& s) {
-        s.target.connect(s.settings.connectUnderReset ? native::ConnectMode::UnderReset : native::ConnectMode::Normal);
+        s.connect();
+        s.refuseWhenProtected();
         s.forEachFlash(firmware, 1, [](native::FlashProgrammer& programmer, const std::vector<native::FirmwareSegment>& part) {
             programmer.verify(part);
         });
@@ -390,7 +440,12 @@ void NativeEngine::readMemory(uint64_t address, uint64_t byteCount, const QStrin
         if (!file.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
             throw std::runtime_error(QString("Cannot write %1: %2").arg(outputFile, file.errorString()).toStdString());
         }
-        s.target.connect(s.settings.connectUnderReset ? native::ConnectMode::UnderReset : native::ConnectMode::Normal);
+        s.connect();
+        // RAM and registers can be read from a locked chip too.
+        const bool isFlash = !s.chip || std::any_of(s.chip->regions.begin(), s.chip->regions.end(), [&](const DatabaseChip::Region& r) {
+            return r.nonVolatile && address < r.end() && address + byteCount > r.start;
+        });
+        if (isFlash) s.refuseWhenProtected();
         for (uint64_t done = 0; done < byteCount;) {
             s.progress("Reading", done, byteCount);
             const uint32_t from = uint32_t(address + done);
@@ -412,7 +467,7 @@ void NativeEngine::readMemory(uint64_t address, uint64_t byteCount, const QStrin
 void NativeEngine::resetTarget(bool halt) {
     if (m_busy) return;
     start("Resetting target...", false, [halt](Session& s) {
-        s.target.connect(s.settings.connectUnderReset ? native::ConnectMode::UnderReset : native::ConnectMode::Normal);
+        s.connect();
         if (halt) {
             s.target.resetAndHalt();
             s.target.leaveHalted();
@@ -422,8 +477,47 @@ void NativeEngine::resetTarget(bool halt) {
     });
 }
 
-void NativeEngine::unlockTarget() { refuse("Unlock is not available in ColdHex's own engine yet."); }
-void NativeEngine::lockTarget() { refuse("Lock is not available in ColdHex's own engine yet."); }
+bool NativeEngine::handlesProtectionOf(const QString& chipName) const {
+    return native::ReadProtection::forChip(chipName.trimmed().toStdString()).has_value();
+}
+
+void NativeEngine::requestCapabilities(const QString& chipName) {
+    const bool known = handlesProtectionOf(chipName);
+    QTimer::singleShot(0, this, [this, chipName, known]() { emit capabilitiesReady(chipName, known, known); });
+}
+
+void NativeEngine::unlockTarget() {
+    if (m_busy) return;
+    const auto method = native::ReadProtection::forChip(m_target.chipName.toStdString());
+    if (!method) return refuse(QString("No way to unlock %1 is known yet.").arg(m_target.chipName));
+    start("Removing read-out protection (the flash will be erased)...", false, [method](Session& s) {
+        s.connect();
+        s.target.resetAndHalt();  // the program must not get in the way
+        if (!method->unlock(s.probe)) {
+            s.engine.log("The chip is not read-protected.", EngineLogLevel::Info);
+        } else {
+            s.engine.log("Unlocked. Disconnect the power of the board for a moment, then connect again.", EngineLogLevel::Info);
+        }
+        s.restart();
+    });
+}
+
+void NativeEngine::lockTarget() {
+    if (m_busy) return;
+    const auto method = native::ReadProtection::forChip(m_target.chipName.toStdString());
+    if (!method) return refuse(QString("No way to lock %1 is known yet.").arg(m_target.chipName));
+    start("Setting read-out protection level 1...", false, [method](Session& s) {
+        s.connect();
+        s.target.resetAndHalt();
+        if (!method->lock(s.probe)) {
+            s.engine.log("The chip is already read-protected; nothing was changed.", EngineLogLevel::Info);
+        } else {
+            s.engine.log("Read protection level 1 is set. Disconnect the power of the board for a moment; the flash "
+                         "cannot be read afterwards.", EngineLogLevel::Info);
+        }
+        s.restart();
+    });
+}
 
 void NativeEngine::cancelCurrentOperation() {
     if (m_busy) m_cancel = true;

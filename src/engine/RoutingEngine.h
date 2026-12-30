@@ -8,7 +8,7 @@
 // engines are passed on, so the rest of the program sees one engine.
 //
 // When setNativeEnabled(true) was called, ColdHex's own engine takes the place of probe-rs for all
-// probes but J-Links. Lock and Unlock still go to probe-rs then.
+// probes but J-Links. Lock and Unlock go to probe-rs for the chips it has no recipe for.
 //
 // The probe list and the chip list always come from probe-rs.
 class RoutingEngine : public IProgrammerEngine {
@@ -51,6 +51,8 @@ private:
     // Picks the engine for a probe selector. A running connection is closed first when the
     // engine changes, since the old engine cannot serve the new probe.
     void select(const QString& probeSelector);
+    // The engine for Lock and Unlock, ready to use.
+    IProgrammerEngine* protectionEngine();
 
     IProgrammerEngine* m_probeRs;
     IProgrammerEngine* m_jlink;

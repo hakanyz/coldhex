@@ -35,6 +35,7 @@ public:
     void unlockTarget() override { commands << "unlock"; m_busy = true; }
     void lockTarget() override { commands << "lock"; m_busy = true; }
     void requestCapabilities(const QString&) override {}
+    bool handlesProtectionOf(const QString&) const override { return handlesProtection; }
     void programFile(const QString& filePath, uint32_t baseAddress, bool verify) override {
         commands << QString("program:%1@0x%2%3").arg(filePath).arg(baseAddress, 0, 16).arg(verify ? ":verify" : "");
         m_busy = true;
@@ -64,6 +65,7 @@ public:
     QStringList configured;
     QList<ChipEntry> chips;
     ChipMemoryMap memory;
+    bool handlesProtection = true;
 
 private:
     bool m_connected = false;

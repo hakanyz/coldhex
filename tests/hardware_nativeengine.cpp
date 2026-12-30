@@ -1,4 +1,5 @@
-// Uses NativeEngine on a real board the way the window does. It DESTROYS the content of the flash
+// Uses NativeEngine on a real board the way the window does, Lock and Unlock (level 1) included.
+// It DESTROYS the content of the flash
 // and writes the given file at the end. Not part of the automated tests.
 //
 //   hardware_nativeengine <chip> <VID:PID[:serial]> <firmware file> [speed in kHz] [--under-reset]
@@ -128,6 +129,28 @@ int main(int argc, char** argv) {
     step(engine, "cancel while erasing", false, [&] { engine.eraseTarget(); });
     step(engine, "works after a cancel", true, [&] { engine.programFile(firmware, 0x08000000, true); });
     step(engine, "reset", true, [&] { engine.resetTarget(); });
+
+    int level = -1;
+    QObject::connect(&engine, &IProgrammerEngine::protectionDetected, &engine, [&](int l) { level = l; });
+    const auto connectNow = [&] { engine.connectTarget(settings.chipName, settings.speedKhz, settings.probeId); };
+    step(engine, "connect: not locked", true, connectNow);
+    check("level 0 is reported", level == 0);
+    step(engine, "lock", true, [&] { engine.lockTarget(); });
+    step(engine, "connect: locked", true, connectNow);
+    check("level 1 is reported", level == 1);
+    step(engine, "lock again changes nothing", true, [&] { engine.lockTarget(); });
+    step(engine, "read flash is refused", false, [&] { engine.readMemory(0x08000000, 4096, readBack); });
+    step(engine, "read RAM works", true, [&] { engine.readMemory(0x20000000, 4096, readBack); });
+    step(engine, "erase is refused", false, [&] { engine.eraseTarget(); });
+    step(engine, "program is refused", false, [&] { engine.programFile(firmware, 0x08000000, true); });
+    check("still connected", engine.isConnected());
+    step(engine, "unlock", true, [&] { engine.unlockTarget(); });
+    step(engine, "connect: open again", true, connectNow);
+    check("level 0 is reported", level == 0);
+    step(engine, "the flash was erased", false, [&] { engine.verifyFile(firmware, 0x08000000); });
+    step(engine, "program and verify", true, [&] { engine.programFile(firmware, 0x08000000, true); });
+    step(engine, "reset", true, [&] { engine.resetTarget(); });
+
     settings.chipName = "NOTACHIP";
     engine.configureTarget(settings);
     check("another chip disconnects", !engine.isConnected());

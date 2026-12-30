@@ -34,6 +34,7 @@ constexpr uint8_t LAST_MEMORY_STATUS = 0x3E;
 constexpr uint8_t SWD_SPEED = 0x43;
 constexpr uint8_t READ_DAP_REGISTER = 0x45;
 constexpr uint8_t WRITE_DAP_REGISTER = 0x46;
+constexpr uint8_t WRITE_MEMORY_16 = 0x48;
 constexpr uint8_t OPEN_AP = 0x4B;
 constexpr uint8_t SPEED_V3 = 0x61;
 constexpr uint8_t GET_SPEEDS_V3 = 0x62;
@@ -286,6 +287,18 @@ void StLinkProbe::writeMemory(uint32_t address, const uint32_t* words, size_t co
         count -= part;
         address += size;
     }
+}
+
+void StLinkProbe::writeHalfword(uint32_t address, uint16_t value) {
+    if (m_hardware < 3 && m_debugVersion < 26) {
+        throw ProbeError(ProbeError::Kind::Unsupported,
+                         "this needs a newer ST-Link firmware (V2J26 or later); update it with ST's ST-LinkUpgrade");
+    }
+    openAccessPort(0);
+    exchange({DEBUG, WRITE_MEMORY_16, byteOf(address, 0), byteOf(address, 1), byteOf(address, 2), byteOf(address, 3), 2, 0, 0}, 0);
+    const uint8_t data[2] = {byteOf(value, 0), byteOf(value, 1)};
+    m_pipe->write(data, sizeof(data));
+    checkMemoryAccess();
 }
 
 }  // namespace native

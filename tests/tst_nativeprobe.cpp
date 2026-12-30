@@ -64,6 +64,7 @@ public:
     void writeDp(uint8_t, uint32_t) override {}
     uint32_t readAp(uint8_t, uint8_t) override { return 0; }
     void writeAp(uint8_t, uint8_t, uint32_t) override {}
+    void writeHalfword(uint32_t, uint16_t) override {}
     void readMemory(uint32_t address, uint32_t* words, size_t) override {
         if (address == 0xE000ED00) *words = 0x410FC241;
         else if (address == 0xE000EDFC) *words = demcr;

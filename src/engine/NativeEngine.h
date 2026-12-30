@@ -14,8 +14,8 @@
 // Every operation opens the probe, does its work and lets go of the probe again, so that Keil or
 // ST-LINK Utility can use it in between. The work runs in a thread of its own.
 //
-// Not here yet: Lock and Unlock, JTAG, CMSIS-DAP v1 probes, and any system but Windows.
-// RoutingEngine sends Lock and Unlock to the probe-rs engine.
+// Not here yet: JTAG, CMSIS-DAP v1 probes, any system but Windows, and Unlock for chips that need
+// a mass erase through the debug port (nRF, SAM, EFM32); RoutingEngine sends that to probe-rs.
 class NativeEngine : public IProgrammerEngine {
     Q_OBJECT
 
@@ -37,7 +37,8 @@ public:
     void eraseTarget(bool fullErase = true) override;
     void unlockTarget() override;
     void lockTarget() override;
-    void requestCapabilities(const QString&) override {}
+    void requestCapabilities(const QString& chipName) override;
+    bool handlesProtectionOf(const QString& chipName) const override;
     void programFile(const QString& filePath, uint32_t baseAddress, bool verify = true) override;
     void verifyFile(const QString& filePath, uint32_t baseAddress) override;
     void readMemory(uint64_t address, uint64_t byteCount, const QString& outputFile) override;
@@ -60,6 +61,7 @@ private:
         bool connectionLost = false;
         QString error;
         QString advice;
+        std::optional<int> protection;  // the level found while connecting
     };
     // What a job works with while the probe is open. Lives in the worker thread.
     struct Session;

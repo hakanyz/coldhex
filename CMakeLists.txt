@@ -37,6 +37,8 @@ add_library(coldhex_native STATIC
     src/native/FlashAlgorithm.cpp
     src/native/FlashProgrammer.h
     src/native/FlashProgrammer.cpp
+    src/native/ReadProtection.h
+    src/native/ReadProtection.cpp
     src/native/ZipArchive.h
     src/native/ZipArchive.cpp
 )
@@ -309,6 +311,11 @@ if(COLDHEX_BUILD_TESTS)
     target_include_directories(tst_chippack PRIVATE src)
     target_link_libraries(tst_chippack PRIVATE coldhex_native Qt6::Core Qt6::Test)
     add_test(NAME tst_chippack COMMAND tst_chippack)
+
+    add_executable(tst_readprotection tests/tst_readprotection.cpp)
+    target_include_directories(tst_readprotection PRIVATE src)
+    target_link_libraries(tst_readprotection PRIVATE coldhex_native Qt6::Core Qt6::Test)
+    add_test(NAME tst_readprotection COMMAND tst_readprotection)
 
     add_executable(tst_chipdatabase
         tests/tst_chipdatabase.cpp

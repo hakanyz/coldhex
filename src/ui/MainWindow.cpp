@@ -1338,8 +1338,9 @@ void MainWindow::onProbeInspected(const QString& selector, const ProbeDetails& d
 
 void MainWindow::onNativeEngineToggled(bool enabled) {
     m_engine->setNativeEnabled(enabled);
-    appendLog("INFO", enabled ? "ColdHex's own engine (beta) is used for ST-Link and CMSIS-DAP probes. Lock and Unlock still use probe-rs."
+    appendLog("INFO", enabled ? "ColdHex's own engine (beta) is used for ST-Link and CMSIS-DAP probes."
                               : "probe-rs is used for ST-Link and CMSIS-DAP probes.");
+    askCapabilities();
 }
 
 void MainWindow::onEngineDisconnected() {

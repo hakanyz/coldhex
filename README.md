@@ -44,7 +44,7 @@ CMSIS-DAP probes:
 | | STM32F407 | APM32F407 |
 |---|---|---|
 | Connect, read, erase, program, verify | yes | yes |
-| Lock and Unlock (level 1), with an ST-Link | yes | yes |
+| Lock and Unlock (level 1) | yes | yes, with an ST-Link |
 
 Other chip families use the data of the chip makers but have not been tried by the project yet. Reports, good or bad, are welcome in the
 [issue tracker](https://github.com/hakanyz/coldhex/issues).
@@ -114,7 +114,7 @@ ColdHex talks to a probe through one of three engines and picks the right one by
 
 The own engine is written in plain C++ and is meant to replace probe-rs step by step. It runs the flash
 algorithms of the chip makers and needs no other program. For now it supports Windows and SWD only, and it
-has been tried on the STM32F407 only. Lock and Unlock still use probe-rs.
+has been tried on the STM32F407 only. Unlock for nRF, SAM and EFM32 chips still uses probe-rs.
 
 ### Adding a chip
 

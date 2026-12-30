@@ -76,6 +76,9 @@ public:
     virtual void unlockTarget() = 0;
     // Sets the read-out protection to level 1 (never level 2). Reading the flash fails afterwards.
     virtual void lockTarget() = 0;
+    // False when lockTarget() and unlockTarget() of this engine cannot serve this chip, but another
+    // engine might.
+    virtual bool handlesProtectionOf(const QString&) const { return true; }
     // Asks what Lock and Unlock can do for a chip (no probe needed). The answer arrives through
     // capabilitiesReady(); engines that cannot tell never answer, and the window keeps the buttons on.
     virtual void requestCapabilities(const QString& chipName) = 0;

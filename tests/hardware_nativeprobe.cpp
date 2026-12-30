@@ -81,6 +81,17 @@ int main(int argc, char** argv) {
                 for (uint32_t word : first) sum = sum * 31 + word;
                 return "vectors " + hex(first[0]) + " " + hex(first[1]) + ", checksum " + hex(sum);
             });
+            step("16-bit writes to RAM", [&] {
+                const uint32_t ram = 0x2000FF00;
+                const uint32_t old = probe->readWord(ram);
+                probe->writeWord(ram, 0x11223344);
+                probe->writeHalfword(ram, 0xAAAA);
+                check(probe->readWord(ram) == 0x1122AAAA, "wrong lower half");
+                probe->writeHalfword(ram + 2, 0xBBCC);
+                check(probe->readWord(ram) == 0xBBCCAAAA, "wrong upper half");
+                probe->writeWord(ram, old);
+                return std::string("both halves right");
+            });
             step("refused address, then again", [&] {
                 std::string note = "no error for a bad address";
                 try {

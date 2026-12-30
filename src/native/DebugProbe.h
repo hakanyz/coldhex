@@ -12,6 +12,7 @@
 //   UsbPipe      moves bytes to and from the probe
 //   DebugProbe   speaks the language of one probe family (ST-Link, CMSIS-DAP)
 //   ArmTarget    connects to, halts and resets a Cortex-M chip through any DebugProbe
+//   ReadProtection   locks and unlocks the read-out protection of a chip
 //   FlashProgrammer  erases, writes and verifies its flash with a FlashAlgorithm (.FLM file)
 //
 // Failures are reported by throwing ProbeError.
@@ -29,6 +30,7 @@ public:
         Protocol,     // an answer that makes no sense
         Flash,        // the flash could not be erased or written
         Mismatch,     // the chip holds other data than expected
+        Protected,    // the read-out protection of the chip forbids it
         Cancelled     // stopped by the user
     };
 
@@ -69,6 +71,9 @@ public:
     // Memory of the chip in 32-bit words, through access port 0. Addresses are multiples of 4.
     virtual void readMemory(uint32_t address, uint32_t* words, size_t count) = 0;
     virtual void writeMemory(uint32_t address, const uint32_t* words, size_t count) = 0;
+
+    // One 16-bit access. The option bytes of some chips take nothing else. The address is even.
+    virtual void writeHalfword(uint32_t address, uint16_t value) = 0;
 
     // Single words anywhere in memory, strictly in this order. A probe that can send several at once
     // overrides this. Returns the values of the reads.

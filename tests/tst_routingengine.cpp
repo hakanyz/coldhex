@@ -72,10 +72,15 @@ private slots:
         QCOMPARE(native.commands, (QStringList{"erase"}));
         native.finish(true);
 
-        // A J-Link keeps its engine, and Lock and Unlock their recipes in probe-rs.
+        router.lockTarget();
+        QCOMPARE(native.commands, (QStringList{"erase", "lock"}));
+        native.finish(true);
+
+        // A chip the engine cannot unlock goes to probe-rs.
+        native.handlesProtection = false;
         probeRs.commands.clear();
         router.unlockTarget();
-        QCOMPARE(native.commands, (QStringList{"erase"}));
+        QCOMPARE(native.commands, (QStringList{"erase", "lock"}));
         QCOMPARE(probeRs.commands, (QStringList{"unlock"}));
         QVERIFY(router.isBusy());
         probeRs.finish(true);

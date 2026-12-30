@@ -30,6 +30,7 @@ public:
     void writeAp(uint8_t ap, uint8_t address, uint32_t value) override;
     void readMemory(uint32_t address, uint32_t* words, size_t count) override;
     void writeMemory(uint32_t address, const uint32_t* words, size_t count) override;
+    void writeHalfword(uint32_t address, uint16_t value) override;
 
     // What a status byte of the probe means.
     static ProbeError statusError(uint8_t status);

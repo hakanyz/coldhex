@@ -41,6 +41,7 @@ constexpr uint8_t AP_TAR = 0x04;
 constexpr uint8_t AP_DRW = 0x0C;
 // 32-bit accesses, the address counts up after each, as a privileged debugger.
 constexpr uint32_t kWordAccess = 0x23000012;
+constexpr uint32_t kHalfwordAccess = 0x23000001;  // 16-bit, the address does not count
 constexpr uint32_t kAddressWindow = 1024;  // the address counts up only inside such a block
 
 void appendWord(std::vector<uint8_t>& out, uint32_t value) {
@@ -248,6 +249,14 @@ void CmsisDapProbe::prepareMemoryAccess() {
 // After a block the chip already points at the next word, except at the end of a window.
 bool CmsisDapProbe::addressIsSet(uint32_t address) const {
     return m_nextAddress == address && address % kAddressWindow != 0;
+}
+
+void CmsisDapProbe::writeHalfword(uint32_t address, uint16_t value) {
+    writeAp(0, AP_CSW, kHalfwordAccess);  // the next word access sets it back
+    // The value travels on the half of the 32-bit bus that belongs to the address.
+    transferAll({{uint8_t(kAccessPort | AP_TAR), address},
+                 {uint8_t(kAccessPort | AP_DRW), uint32_t(value) << (8 * (address & 2))},
+                 {uint8_t(kRead | DP_RDBUFF), 0}});
 }
 
 std::vector<uint32_t> CmsisDapProbe::accessWords(const std::vector<WordAccess>& accesses) {

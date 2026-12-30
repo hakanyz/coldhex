@@ -67,27 +67,20 @@ void RoutingEngine::checkTargetConnection() { m_active->checkTargetConnection();
 
 void RoutingEngine::eraseTarget(bool fullErase) { m_active->eraseTarget(fullErase); }
 
-void RoutingEngine::unlockTarget() {
-    if (usesNative()) {
-        m_native->waitUntilProbeIsFree();
-        m_probeRs->configureTarget(m_settings);
-        m_probeRs->unlockTarget();
-        return;
-    }
-    m_active->unlockTarget();
+IProgrammerEngine* RoutingEngine::protectionEngine() {
+    if (!usesNative() || m_native->handlesProtectionOf(m_settings.chipName)) return m_active;
+    m_native->waitUntilProbeIsFree();
+    m_probeRs->configureTarget(m_settings);
+    return m_probeRs;
 }
 
-void RoutingEngine::lockTarget() {
-    if (usesNative()) {
-        m_native->waitUntilProbeIsFree();
-        m_probeRs->configureTarget(m_settings);
-        m_probeRs->lockTarget();
-        return;
-    }
-    m_active->lockTarget();
-}
+void RoutingEngine::unlockTarget() { protectionEngine()->unlockTarget(); }
+void RoutingEngine::lockTarget() { protectionEngine()->lockTarget(); }
 
-void RoutingEngine::requestCapabilities(const QString& chipName) { m_probeRs->requestCapabilities(chipName); }
+void RoutingEngine::requestCapabilities(const QString& chipName) {
+    const bool native = m_native && m_nativeEnabled && m_native->handlesProtectionOf(chipName);
+    (native ? m_native : m_probeRs)->requestCapabilities(chipName);
+}
 
 void RoutingEngine::programFile(const QString& filePath, uint32_t baseAddress, bool verify) {
     m_active->programFile(filePath, baseAddress, verify);
