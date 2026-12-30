@@ -118,6 +118,14 @@ std::string serialFromInstance(const std::wstring& instanceId) {
     return last.find(L'&') == std::wstring::npos ? toUtf8(last) : std::string();
 }
 
+bool isStLink(unsigned product) {
+    switch (product) {
+    case 0x3744: case 0x3748: case 0x374A: case 0x374B: case 0x374D: case 0x374E: case 0x374F:
+    case 0x3742: case 0x3752: case 0x3753: case 0x3754: case 0x3755: case 0x3757: return true;
+    default: return false;
+    }
+}
+
 class WinUsbPipe : public UsbPipe {
 public:
     explicit WinUsbPipe(const std::wstring& path) {
@@ -192,7 +200,7 @@ private:
 
 }  // namespace
 
-std::vector<ProbeDescription> listUsbProbes() {
+std::vector<ProbeDescription> listAttachedProbes() {
     std::vector<ProbeDescription> probes;
     DeviceList list(SetupDiGetClassDevsW(nullptr, L"USB", nullptr, DIGCF_PRESENT | DIGCF_ALLCLASSES));
     if (!list.valid()) return probes;
@@ -200,8 +208,6 @@ std::vector<ProbeDescription> listUsbProbes() {
     SP_DEVINFO_DATA device = {};
     device.cbSize = sizeof(device);
     for (DWORD i = 0; SetupDiEnumDeviceInfo(list.handle, i, &device); ++i) {
-        if (upper(stringProperty(list.handle, device, SPDRP_SERVICE)) != L"WINUSB") continue;
-
         wchar_t idBuffer[MAX_DEVICE_ID_LEN + 1] = {};
         if (!SetupDiGetDeviceInstanceIdW(list.handle, &device, idBuffer, MAX_DEVICE_ID_LEN, nullptr)) continue;
         const std::wstring instanceId = idBuffer;
@@ -211,19 +217,25 @@ std::vector<ProbeDescription> listUsbProbes() {
         ProbeDescription probe;
         probe.vendorId = uint16_t(vid);
         probe.productId = uint16_t(pid);
+        const std::wstring driver = upper(stringProperty(list.handle, device, SPDRP_SERVICE));
+        probe.driver = toUtf8(driver);
         std::wstring name = reportedName(list.handle, device);
         if (name.empty()) name = stringProperty(list.handle, device, SPDRP_DEVICEDESC);
-        // The CMSIS-DAP standard asks for this text in the name of the interface.
-        if (vid == 0x0483 && (pid & 0xFF00) == 0x3700) {
+        if (vid == 0x0483 && isStLink(pid)) {
             probe.family = ProbeFamily::StLink;
+        } else if (vid == 0x1366) {
+            probe.family = ProbeFamily::JLink;
         } else if (upper(name).find(L"CMSIS-DAP") != std::wstring::npos) {
+            // The CMSIS-DAP standard asks for this text in the name of the interface.
             probe.family = ProbeFamily::CmsisDap;
         } else {
             continue;
         }
         probe.name = toUtf8(name);
-        probe.path = toUtf8(devicePath(interfaceGuid(list.handle, device), instanceId));
-        if (probe.path.empty()) continue;
+        probe.hid = probe.family == ProbeFamily::CmsisDap && driver == L"HIDUSB";
+        if (driver == L"WINUSB" && probe.family != ProbeFamily::JLink) {
+            probe.path = toUtf8(devicePath(interfaceGuid(list.handle, device), instanceId));
+        }
 
         // A part of a composite device has no serial number of its own: ask the parent.
         probe.serial = serialFromInstance(instanceId);
@@ -241,13 +253,20 @@ std::vector<ProbeDescription> listUsbProbes() {
             }
         }
 
-        // Some probes offer the same thing on two interfaces: keep the first.
-        const bool known = std::any_of(probes.begin(), probes.end(), [&](const ProbeDescription& p) {
-            return p.vendorId == probe.vendorId && p.productId == probe.productId && !p.serial.empty()
-                   && p.serial == probe.serial;
+        // The device and each of its interfaces show up here. Keep one entry for each probe: the
+        // first that can be used, otherwise the one that tells most about the driver.
+        const auto known = std::find_if(probes.begin(), probes.end(), [&](const ProbeDescription& p) {
+            return p.vendorId == probe.vendorId && p.productId == probe.productId && p.serial == probe.serial;
         });
-        if (!known) probes.push_back(probe);
+        if (known == probes.end()) probes.push_back(probe);
+        else if (known->path.empty() && (!probe.path.empty() || known->driver.empty() || known->driver == "USBCCGP")) *known = probe;
     }
+    return probes;
+}
+
+std::vector<ProbeDescription> listUsbProbes() {
+    std::vector<ProbeDescription> probes = listAttachedProbes();
+    probes.erase(std::remove_if(probes.begin(), probes.end(), [](const ProbeDescription& p) { return p.path.empty(); }), probes.end());
     return probes;
 }
 

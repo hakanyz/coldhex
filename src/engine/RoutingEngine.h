@@ -10,7 +10,9 @@
 // When setNativeEnabled(true) was called, ColdHex's own engine takes the place of probe-rs for all
 // probes but J-Links. Lock and Unlock go to probe-rs for the chips it has no recipe for.
 //
-// The probe list and the chip list always come from probe-rs.
+// The probe list and the chip list come from ColdHex's own engine when it is switched on, otherwise
+// from probe-rs. Memory maps always come from ColdHex's own data; probe-rs is only asked for chips
+// that are missing there.
 class RoutingEngine : public IProgrammerEngine {
     Q_OBJECT
 
@@ -19,9 +21,10 @@ public:
     RoutingEngine(IProgrammerEngine* probeRs, IProgrammerEngine* jlink, QObject* parent = nullptr,
                   IProgrammerEngine* native = nullptr);
 
-    // Not while an operation runs. Closes a connection when the engine changes.
+    // Works on systems NativeEngine::isAvailable() names. Not while an operation runs. Closes a connection when the engine changes.
     void setNativeEnabled(bool enabled);
-    bool usesNative() const;
+    bool nativeEnabled() const { return m_native && m_nativeEnabled; }
+    bool usesNative() const;  // for the selected probe
 
     void configureTarget(const TargetSettings& settings) override;
     ChipMemoryMap queryMemoryMap(const QString& chipName, const QString& chipDescriptionPath) override;

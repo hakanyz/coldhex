@@ -16,9 +16,17 @@ RoutingEngine::RoutingEngine(IProgrammerEngine* probeRs, IProgrammerEngine* jlin
         connect(engine, &IProgrammerEngine::logMessage, this, &IProgrammerEngine::logMessage);
         connect(engine, &IProgrammerEngine::operationFinished, this, &IProgrammerEngine::operationFinished);
     }
-    // Lists are asked from probe-rs only.
-    connect(m_probeRs, &IProgrammerEngine::chipListReady, this, &IProgrammerEngine::chipListReady);
-    connect(m_probeRs, &IProgrammerEngine::probeListReady, this, &IProgrammerEngine::probeListReady);
+    // An answer that comes after the engine was changed is not wanted any more.
+    for (IProgrammerEngine* engine : {m_probeRs, m_native}) {
+        if (!engine) continue;
+        const auto isWanted = [this, engine]() { return engine == (nativeEnabled() ? m_native : m_probeRs); };
+        connect(engine, &IProgrammerEngine::chipListReady, this, [=](bool ok, const QList<ChipEntry>& chips, const QString& error) {
+            if (isWanted()) emit chipListReady(ok, chips, error);
+        });
+        connect(engine, &IProgrammerEngine::probeListReady, this, [=](bool ok, const QList<ProbeInfo>& probes, const QString& error) {
+            if (isWanted()) emit probeListReady(ok, probes, error);
+        });
+    }
 }
 
 void RoutingEngine::select(const QString& probeSelector) {
@@ -50,6 +58,10 @@ void RoutingEngine::configureTarget(const TargetSettings& settings) {
 }
 
 ChipMemoryMap RoutingEngine::queryMemoryMap(const QString& chipName, const QString& chipDescriptionPath) {
+    if (m_native) {
+        const ChipMemoryMap map = m_native->queryMemoryMap(chipName, chipDescriptionPath);
+        if (map.isValid()) return map;
+    }
     return m_probeRs->queryMemoryMap(chipName, chipDescriptionPath);
 }
 
@@ -100,5 +112,5 @@ void RoutingEngine::cancelCurrentOperation() {
     if (usesNative() && m_probeRs->isBusy()) m_probeRs->cancelCurrentOperation();
 }
 
-void RoutingEngine::requestChipList() { m_probeRs->requestChipList(); }
-void RoutingEngine::requestProbeList() { m_probeRs->requestProbeList(); }
+void RoutingEngine::requestChipList() { (nativeEnabled() ? m_native : m_probeRs)->requestChipList(); }
+void RoutingEngine::requestProbeList() { (nativeEnabled() ? m_native : m_probeRs)->requestProbeList(); }

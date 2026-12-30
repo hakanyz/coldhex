@@ -60,10 +60,25 @@ native::FlashAlgorithm readAlgorithm(const YamlNode& node) {
 
 }  // namespace
 
+QList<DatabaseChip::Region> DatabaseChip::joinedRegions() const {
+    QList<Region> joined;
+    for (const Region& r : regions) {
+        Region* before = nullptr;
+        for (Region& j : joined) {
+            if (r.nonVolatile && j.nonVolatile && j.end() == r.start) before = &j;
+        }
+        if (before) before->size += r.size;
+        else joined.append(r);
+    }
+    return joined;
+}
+
 const DatabaseChip::Region* DatabaseChip::mainFlash() const {
     const Region* best = nullptr;
+    const auto isInternal = [](const Region& r) { return r.start < 0x20000000; };
     for (const Region& r : regions) {
-        if (r.nonVolatile && (!best || r.size > best->size)) best = &r;
+        if (!r.nonVolatile) continue;
+        if (!best || (isInternal(r) && !isInternal(*best)) || (isInternal(r) == isInternal(*best) && r.size > best->size)) best = &r;
     }
     return best;
 }
@@ -185,36 +200,46 @@ std::optional<DatabaseChip> DatabaseChip::fromYaml(const QString& yaml, const QS
     return chip;
 }
 
-QStringList ChipDatabase::namesIn(const QString& yaml) {
-    // "- name: X" at the indentation of the variants, and the lines "- X" below "package_variants:".
-    QStringList names;
+QList<ChipDatabase::Outline> ChipDatabase::outlineOf(const QString& yaml, QString* family) {
+    // "- name: X" at the indentation of the variants, the lines "- X" below "package_variants:",
+    // and the first "type:" of each variant. Much faster than reading the whole file properly.
+    QList<Outline> outlines;
     bool inVariants = false;
     int variantIndent = -1;
     int packageIndent = -1;
+    const auto plain = [](QStringView text) { return text.trimmed().toString().remove('\'').remove('"'); };
     for (const QStringView line : QStringView(yaml).split(u'\n')) {
         const QStringView text = line.trimmed();
         if (text.isEmpty() || text.startsWith(u'#')) continue;
         const int indent = int(text.data() - line.data());
         if (!inVariants) {
             inVariants = indent == 0 && text == QLatin1String("variants:");
+            if (family && indent == 0 && text.startsWith(QLatin1String("name:"))) *family = plain(text.mid(5));
             continue;
         }
         if (indent == 0 && !text.startsWith(u'-')) break;
         if (packageIndent >= 0) {
             if (indent >= packageIndent && text.startsWith(QLatin1String("- "))) {
-                names.append(text.mid(2).trimmed().toString());
+                if (!outlines.isEmpty()) outlines.last().partNumbers.append(plain(text.mid(2)));
                 continue;
             }
             packageIndent = -1;
         }
         if (text.startsWith(QLatin1String("- name:"))) {
             if (variantIndent < 0) variantIndent = indent;
-            if (indent == variantIndent) names.append(text.mid(7).trimmed().toString());
+            if (indent == variantIndent) outlines.append({plain(text.mid(7)), {}, {}});
         } else if (text == QLatin1String("package_variants:")) {
             packageIndent = indent;
+        } else if (text.startsWith(QLatin1String("type:")) && !outlines.isEmpty() && outlines.last().core.isEmpty()) {
+            outlines.last().core = plain(text.mid(5));
         }
     }
-    for (QString& name : names) name.remove('\'').remove('"');
+    return outlines;
+}
+
+QStringList ChipDatabase::namesIn(const QString& yaml) {
+    QStringList names;
+    for (const Outline& o : outlineOf(yaml)) names << o.name << o.partNumbers;
     return names;
 }
 
@@ -222,15 +247,25 @@ void ChipDatabase::buildIndex() {
     if (!m_files.isEmpty()) return;
     for (const QString& folder : m_folders) {
         const QDir dir(folder);
-        for (const QString& name : dir.entryList({"*.yaml"}, QDir::Files, QDir::Name)) {
-            QFile file(dir.filePath(name));
+        for (const QString& fileName : dir.entryList({"*.yaml"}, QDir::Files, QDir::Name)) {
+            QFile file(dir.filePath(fileName));
             if (!file.open(QIODevice::ReadOnly)) continue;
-            for (const QString& chip : namesIn(QString::fromUtf8(file.readAll()))) {
-                const QString key = chip.toLower();
-                if (!m_files.contains(key)) m_files.insert(key, file.fileName());
+            const QString yaml = QString::fromUtf8(file.readAll());
+            QString family;
+            for (const Outline& o : outlineOf(yaml, &family)) {
+                for (const QString& name : QStringList{o.name} + o.partNumbers) {
+                    const QString key = name.toLower();
+                    if (!m_files.contains(key)) m_files.insert(key, file.fileName());
+                }
+                if (isCortexM(o.core)) m_chips.append({family, o.name});
             }
         }
     }
+}
+
+const QList<ChipDatabase::Entry>& ChipDatabase::chips() {
+    buildIndex();
+    return m_chips;
 }
 
 int ChipDatabase::chipCount() {

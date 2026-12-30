@@ -12,7 +12,7 @@ void showAbout(QWidget* parent) {
     QMessageBox::about(parent, "About ColdHex",
         QString("<h3>ColdHex %1</h3>"
                 "<p>Flash and manage ARM Cortex-M microcontrollers through ST-Link, J-Link and CMSIS-DAP probes. "
-                "Flashing is done by <a href='https://probe.rs'>probe-rs</a>.</p>"
+                "Flashing is done by ColdHex's own engine, <a href='https://probe.rs'>probe-rs</a> or SEGGER's J-Link software.</p>"
                 "<p>Licensed under the GNU LGPL v3. Built with Qt %2.</p>")
             .arg(QApplication::applicationVersion(), QString::fromLatin1(qVersion())));
 }

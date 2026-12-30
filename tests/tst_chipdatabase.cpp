@@ -138,6 +138,47 @@ private slots:
         QVERIFY(writable * 10 > chips * 9);
     }
 
+    void listsOnlyChipsTheEngineCanWorkWith() {
+        ChipDatabase db({COLDHEX_RESOURCES "/targets"});
+        QHash<QString, QString> families;
+        for (const ChipDatabase::Entry& e : db.chips()) {
+            QVERIFY(!e.name.isEmpty() && !e.family.isEmpty());
+            families.insert(e.name, e.family);
+        }
+        QVERIFY(families.size() > 4500);
+        QCOMPARE(families.value("GD32F470ZG"), QString("GD32F4xx Series"));
+        QVERIFY(families.contains("STM32F407VE"));
+        QVERIFY(!families.contains("STM32F407VETx"));  // a part number: can be found, but is not listed
+        for (auto it = families.cbegin(); it != families.cend(); ++it) QVERIFY2(!it.key().contains("riscv"), qPrintable(it.key()));
+    }
+
+    void neverTakesExternalFlashForTheProgramFlash() {
+        ChipDatabase db(folders());
+        for (const char* name : {"STM32H743ZITx", "STM32F746NG", "STM32L476RG", "STM32G474RE", "STM32U575ZI", "GD32F470ZG"}) {
+            const auto chip = db.find(name, {});
+            QVERIFY2(chip, name);
+            QCOMPARE(chip->mainFlash()->start, 0x08000000u);
+        }
+        DatabaseChip chip;
+        chip.regions = {{0x90000000, 0x8000000, true, true}, {0x08000000, 0x80000, true, true}, {0x20000000, 0x1000, false, true}};
+        QCOMPARE(chip.mainFlash()->start, 0x08000000u);
+        chip.regions.removeAt(1);  // a chip that has external flash only
+        QCOMPARE(chip.mainFlash()->start, 0x90000000u);
+    }
+
+    void joinsFlashBanksThatFollowEachOther() {
+        ChipDatabase db({COLDHEX_RESOURCES "/targets"});
+        const auto chip = db.find("STM32H743ZITx", {});
+        QVERIFY(chip);
+        QCOMPARE(chip->mainFlash()->size, 0x100000u);
+        quint32 largest = 0;
+        for (const DatabaseChip::Region& r : chip->joinedRegions()) {
+            if (r.nonVolatile) largest = std::max(largest, r.size);
+        }
+        QCOMPARE(largest, 0x200000u);
+        QCOMPARE(chip->algorithmFor(0x08000000)->flashSize, 0x200000u);
+    }
+
     void indexIsFastEnough() {
         ChipDatabase db(folders());
         QElapsedTimer timer;

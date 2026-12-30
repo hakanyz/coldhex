@@ -4,6 +4,10 @@
 
 namespace native {
 
+std::vector<ProbeDescription> listAttachedProbes() {
+    return {};
+}
+
 std::vector<ProbeDescription> listUsbProbes() {
     return {};
 }

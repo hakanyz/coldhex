@@ -94,6 +94,33 @@ private slots:
         QVERIFY(!router.usesNative());
     }
 
+    void listsComeFromTheEngineInUse() {
+        MockEngine probeRs, native;
+        probeRs.chips = {{"Old", "A", {}}};
+        native.chips = {{"New", "B", {}}};
+        probeRs.memory.regions = {{0, 1, true}};
+        native.memory.regions = {{0, 2, true}};
+        RoutingEngine router(&probeRs, nullptr, nullptr, &native);
+        QSignalSpy lists(&router, &IProgrammerEngine::chipListReady);
+        const auto lastName = [&]() { return lists.last()[1].value<QList<ChipEntry>>().first().name; };
+
+        router.requestChipList();
+        QCOMPARE(lastName(), QString("A"));
+        // The own chip data is used even when the engine is off: it knows the flash better.
+        QCOMPARE(router.queryMemoryMap("X", {}).regions.first().size, uint64_t(2));
+
+        router.setNativeEnabled(true);
+        router.requestChipList();
+        QCOMPARE(lastName(), QString("B"));
+        QCOMPARE(router.queryMemoryMap("X", {}).regions.first().size, uint64_t(2));
+        native.memory.regions.clear();  // a chip only probe-rs knows
+        QCOMPARE(router.queryMemoryMap("X", {}).regions.first().size, uint64_t(1));
+
+        const int count = int(lists.size());
+        probeRs.requestChipList();  // an answer that arrives too late
+        QCOMPARE(int(lists.size()), count);
+    }
+
     void everyKindOfCommandIsPassedOn() {
         MockEngine probeRs, jlink;
         RoutingEngine router(&probeRs, &jlink);

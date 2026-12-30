@@ -18,6 +18,7 @@
 #include "engine/ProbeRsLocator.h"
 #include "engine/JLinkLocator.h"
 #include "engine/RoutingEngine.h"
+#include "engine/JLinkCommands.h"
 #include "SystemCheckDialog.h"
 #include <QThread>
 #include <QTimer>
@@ -70,13 +71,19 @@ MainWindow::MainWindow(QWidget *parent)
       ui(new Ui::MainWindow),
       m_probeRsEngine(new ProbeRsEngine(this)),
       m_jlinkEngine(makeJLinkEngine(m_probeRsEngine, this)),
-      m_nativeEngine(NativeEngine::isAvailable() ? new NativeEngine({":/targets", ":/chips"}, this) : nullptr),
+      m_nativeEngine(new NativeEngine({":/targets", ":/chips"}, this)),
       m_engine(new RoutingEngine(m_probeRsEngine, m_jlinkEngine, this, m_nativeEngine)),
       m_coordinator(new FlashCoordinator(m_engine, this)),
       m_memoryModel(new HexMemoryModel(this))
 {
     ui->setupUi(this);
     fillSpeedList();
+    if (m_jlinkEngine) m_jlinkEngine->setChipData(m_engine);
+    {
+        // Before anything asks for a list, so that it comes from the right engine at once.
+        QSettings settings;
+        m_engine->setNativeEnabled(NativeEngine::isAvailable() && AppSettings::load(settings).useNativeEngine);
+    }
 
     // The Firmware Slots box takes the spare height of the settings panel, so its bottom edge
     // lines up with the bottom of the memory viewer next to it.
@@ -98,6 +105,7 @@ MainWindow::MainWindow(QWidget *parent)
     connect(m_probeSelector, &ProbeSelector::probesListed, this, &MainWindow::onProbesListed);
     m_probeInspector = new ProbeInspector(this);
     connect(m_probeInspector, &ProbeInspector::finished, this, &MainWindow::onProbeInspected);
+    connect(m_nativeEngine, &NativeEngine::probeDescribed, this, &MainWindow::onProbeInspected);
     setAcceptDrops(true);
 
     setupUiCustomizations();
@@ -142,7 +150,7 @@ MainWindow::MainWindow(QWidget *parent)
     connect(ui->actionExit, &QAction::triggered, this, &QWidget::close);
     connect(ui->actionRefreshProbes, &QAction::triggered, this, [this]() { m_probeSelector->refresh(true); });
     connect(ui->actionAddChipFile, &QAction::triggered, m_chipSelector, &ChipSelector::addChipFile);
-    ui->actionNativeEngine->setVisible(m_nativeEngine != nullptr);
+    ui->actionNativeEngine->setVisible(NativeEngine::isAvailable());
     connect(ui->actionNativeEngine, &QAction::toggled, this, &MainWindow::onNativeEngineToggled);
     connect(ui->actionSystemCheck, &QAction::triggered, this, &MainWindow::onSystemCheckTriggered);
     connect(ui->actionWiringGuide, &QAction::triggered, this, &MainWindow::onWiringGuideTriggered);
@@ -207,20 +215,28 @@ MainWindow::~MainWindow() {
     delete ui;
 }
 
-// The check starts other programs (probe-rs, PowerShell) and waits for them, about a second in all.
+std::function<SystemCheck::Input()> MainWindow::setupCheck() const {
+    if (m_engine->nativeEnabled()) {
+        const QString commander = m_jlinkEngine ? m_jlinkEngine->commanderPath() : QString();
+        return [commander]() { return SystemCheck::gatherNative(commander); };
+    }
+    const QString probeRs = currentProbeRsPath();
+    return [probeRs]() { return SystemCheck::gather(probeRs); };
+}
+
+// For probe-rs, the check starts other programs (probe-rs, PowerShell) and waits about a second.
 // It runs in its own thread so that the window is painted and usable meanwhile.
 void MainWindow::startSetupCheck() {
-    const QString probeRs = currentProbeRsPath();
-    m_setupCheckThread = QThread::create([this, probeRs]() {
-        const SystemCheck::Input input = SystemCheck::gather(probeRs);
-        QMetaObject::invokeMethod(this, [this, probeRs, input]() { onSetupChecked(probeRs, input); }, Qt::QueuedConnection);
+    m_setupCheckThread = QThread::create([this, gather = setupCheck()]() {
+        const SystemCheck::Input input = gather();
+        QMetaObject::invokeMethod(this, [this, input]() { onSetupChecked(input); }, Qt::QueuedConnection);
     });
     m_setupCheckThread->setParent(this);
     m_setupCheckThread->start();
 }
 
-void MainWindow::onSetupChecked(const QString& probeRsPath, const SystemCheck::Input& input) {
-    auto* dialog = new SystemCheckDialog(probeRsPath, this);
+void MainWindow::onSetupChecked(const SystemCheck::Input& input) {
+    auto* dialog = new SystemCheckDialog(setupCheck(), this);
     dialog->setAttribute(Qt::WA_DeleteOnClose);
     if (dialog->showResult(input)) {
         dialog->open();
@@ -253,7 +269,7 @@ void MainWindow::restoreSettings() {
     ui->checkVerifyAfterFlash->setChecked(s.verifyAfterFlash);
     ui->checkResetAfterFlash->setChecked(s.resetAfterFlash);
     ui->checkConnectUnderReset->setChecked(s.connectUnderReset);
-    ui->actionNativeEngine->setChecked(s.useNativeEngine && m_nativeEngine);
+    ui->actionNativeEngine->setChecked(s.useNativeEngine && NativeEngine::isAvailable());
     ui->editSlot1Path->setText(s.slot1Path);
     if (!s.slot1Address.isEmpty()) ui->editSlot1Address->setText(s.slot1Address);
     if (!s.slot2Address.isEmpty()) ui->editSlot2Address->setText(s.slot2Address);
@@ -1315,6 +1331,10 @@ void MainWindow::onProbesListed(const QStringList& selectors) {
         for (const QString& selector : selectors) {
             if (m_inspectedProbes.contains(selector)) continue;
             m_inspectedProbes.insert(selector);
+            if (m_engine->nativeEnabled() && !JLinkCommands::isJLinkProbe(selector)) {
+                m_nativeEngine->describeProbe(selector);
+                continue;
+            }
             m_probeInspector->inspect(selector,
                                       m_jlinkEngine ? m_jlinkEngine->commanderPath() : QString(),
                                       m_probeRsEngine->helperPath());
@@ -1337,7 +1357,12 @@ void MainWindow::onProbeInspected(const QString& selector, const ProbeDetails& d
 }
 
 void MainWindow::onNativeEngineToggled(bool enabled) {
+    const bool changed = m_engine->nativeEnabled() != enabled;
     m_engine->setNativeEnabled(enabled);
+    if (changed) {
+        m_chipSelector->requestChips();
+        m_probeSelector->refresh(false);
+    }
     appendLog("INFO", enabled ? "ColdHex's own engine (beta) is used for ST-Link and CMSIS-DAP probes."
                               : "probe-rs is used for ST-Link and CMSIS-DAP probes.");
     askCapabilities();
@@ -1397,7 +1422,7 @@ QString MainWindow::currentProbeRsPath() const {
 }
 
 void MainWindow::onSystemCheckTriggered() {
-    auto* dialog = new SystemCheckDialog(currentProbeRsPath(), this);
+    auto* dialog = new SystemCheckDialog(setupCheck(), this);
     dialog->setAttribute(Qt::WA_DeleteOnClose);
     dialog->runCheck();
     dialog->open();

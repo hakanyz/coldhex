@@ -106,6 +106,15 @@ private slots:
         QVERIFY(more.contains("--chip-description-path"));
     }
 
+    void externalFlashIsNotTheProgramFlash() {
+        // What probe-rs 0.32 says about an STM32H743.
+        const ChipMemoryMap map = ProbeRsEngine::parseChipInfo("NVM: 0x08000000..0x08100000 (1.0 MiB)\n"
+                                                              "RAM: 0x20000000..0x20020000 (128.0 KiB)\n"
+                                                              "NVM: 0x90000000..0x98000000 (128.0 MiB)\n"
+                                                              "NVM: 0xa0000000..0xc0000000 (512.0 MiB)\n");
+        QCOMPARE(map.mainFlash()->start, uint64_t(0x08000000));
+    }
+
     void helperFormatFollowsTheFileExtension() {
         QCOMPARE(ProbeRsEngine::helperFormat("app.hex"), QString("hex"));
         QCOMPARE(ProbeRsEngine::helperFormat("APP.IHEX"), QString("hex"));

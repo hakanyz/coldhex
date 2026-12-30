@@ -13,6 +13,7 @@
 #include "core/ProfileStore.h"
 #include "core/UpdateInfo.h"
 #include "engine/SystemCheck.h"
+#include <functional>
 #include "core/FileWatcher.h"
 #include "engine/ProbeRsEngine.h"
 #include "engine/JLinkEngine.h"
@@ -127,7 +128,9 @@ private:
 
     // Help > Check for Updates, and the quiet check at start-up.
     void startSetupCheck();
-    void onSetupChecked(const QString& probeRsPath, const SystemCheck::Input& input);
+    void onSetupChecked(const SystemCheck::Input& input);
+    // Collects the data for the System Check of the engine in use. May be called in any thread.
+    std::function<SystemCheck::Input()> setupCheck() const;
     void setupUpdates();
     void downloadAndInstall(const ReleaseInfo& release);
     void installUpdate(const QString& installerPath, const ReleaseInfo& release);
@@ -142,7 +145,7 @@ private:
     Ui::MainWindow *ui;
     ProbeRsEngine *m_probeRsEngine;
     JLinkEngine *m_jlinkEngine;  // null when SEGGER's J-Link software is not installed
-    NativeEngine *m_nativeEngine;  // null on systems it does not support
+    NativeEngine *m_nativeEngine;  // also the source of the chip data
     RoutingEngine *m_engine;  // routes to one of them
     FlashCoordinator *m_coordinator;
     HexMemoryModel *m_memoryModel;

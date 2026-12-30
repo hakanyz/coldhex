@@ -1,9 +1,11 @@
 #pragma once
 
 #include "IProgrammerEngine.h"
+#include "ProbeInspector.h"
 #include "core/ChipDatabase.h"
 #include "native/DebugProbe.h"
 #include "native/FlashProgrammer.h"
+#include "native/UsbPipe.h"
 #include <QThread>
 #include <atomic>
 #include <functional>
@@ -24,10 +26,11 @@ public:
     explicit NativeEngine(const QStringList& chipFolders, QObject* parent = nullptr);
     ~NativeEngine() override;
 
-    static bool isAvailable();  // on this system
+    // Whether it can talk to probes on this system. The chip data works everywhere.
+    static bool isAvailable();
 
     void configureTarget(const TargetSettings& settings) override;
-    ChipMemoryMap queryMemoryMap(const QString&, const QString&) override { return {}; }  // comes from probe-rs
+    ChipMemoryMap queryMemoryMap(const QString& chipName, const QString& chipDescriptionPath) override;
     bool connectTarget(const QString& chipName, uint32_t speedKhz, const QString& probeId = QString()) override;
     void disconnectTarget() override;
     bool isConnected() const override { return m_connected; }
@@ -45,8 +48,14 @@ public:
     void resetTarget(bool halt = false) override;
     void cancelCurrentOperation() override;
 
-    void requestChipList() override {}   // comes from probe-rs
-    void requestProbeList() override {}  // comes from probe-rs
+    void requestChipList() override;
+    void requestProbeList() override;
+
+    // Asks a probe who it is and which voltage it sees; the answer is probeDescribed(). Not for J-Links.
+    void describeProbe(const QString& selector);
+
+    // The attached probes for the list in the window. A probe without a usable driver is left out.
+    static QList<ProbeInfo> probesForList(const std::vector<native::ProbeDescription>& attached);
 
     void waitUntilProbeIsFree() override;
 
@@ -54,6 +63,9 @@ public:
     static bool selectorMatches(const QString& selector, uint16_t vendorId, uint16_t productId, const QString& serial);
     // The firmware in a file, without gaps. Empty with `error` set when it cannot be read.
     static std::vector<native::FirmwareSegment> readFirmware(const QString& filePath, uint32_t baseAddress, QString* error);
+
+signals:
+    void probeDescribed(const QString& selector, const ProbeDetails& details, bool ok, const QString& error);
 
 private:
     struct Outcome {
@@ -76,10 +88,12 @@ private:
     QThread m_thread;
     QObject* m_worker;  // lives in m_thread; jobs are posted to it
     ChipDatabase m_chips;  // used by the worker thread only
+    ChipDatabase m_memoryMaps;  // the same data for queryMemoryMap(), which runs in the caller's thread
     std::atomic<bool> m_cancel{false};
 
     TargetSettings m_target;
     bool m_connected = false;
     bool m_busy = false;
     bool m_checking = false;
+    bool m_listing = false;
 };

@@ -80,8 +80,25 @@ QString ProbeSelector::label() const {
 }
 
 void ProbeSelector::restore(const QString& label) {
-    const int idx = m_box->findText(label);
+    const int idx = findProbe(label);
     if (idx >= 0) m_box->setCurrentIndex(idx);
+}
+
+// The engines name the same probe a little differently, so "[VID:PID...]" decides when the whole
+// text is not found.
+int ProbeSelector::findProbe(const QString& label) const {
+    const int exact = m_box->findText(label);
+    if (exact >= 0) return exact;
+    const auto parts = [](const QString& text) { return text.section('[', -1).remove(']').split(':'); };
+    const QStringList wanted = parts(label);
+    if (!label.contains('[') || wanted.size() < 2) return -1;
+    for (int i = 0; i < m_box->count(); ++i) {
+        const QStringList have = parts(m_box->itemText(i));
+        if (have.value(0) != wanted[0] || have.value(1) != wanted[1]) continue;
+        if (have.size() > 2 && wanted.size() > 2 && have[2].compare(wanted[2], Qt::CaseInsensitive) != 0) continue;
+        return i;
+    }
+    return -1;
 }
 
 void ProbeSelector::refresh(bool verbose) {
@@ -157,7 +174,7 @@ void ProbeSelector::onProbeListReady(bool success, const QList<ProbeInfo>& probe
     if (probes.isEmpty()) {
         // Empty data means "let probe-rs pick"; connecting will report the real error.
         m_box->addItem("(no probe detected)", QString());
-        emit message("WARNING", "No debug probe detected. Check the USB connection, the probe driver and that probe-rs is installed.");
+        emit message("WARNING", "No debug probe detected. Check the USB connection and the probe driver (Help > System Check).");
         return;
     }
 
@@ -166,7 +183,7 @@ void ProbeSelector::onProbeListReady(bool success, const QList<ProbeInfo>& probe
         m_box->addItem(label, p.selector());
         emit message("INFO", QString("Found probe: %1").arg(label));
     }
-    const int idx = m_box->findText(previous);
+    const int idx = findProbe(previous);
     if (idx >= 0) m_box->setCurrentIndex(idx);
 
     if (probes.size() > 1) {

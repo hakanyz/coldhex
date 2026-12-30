@@ -18,11 +18,18 @@ public:
 
     bool isValid() const { return !regions.isEmpty(); }
 
-    // The biggest non-volatile region: the program flash.
+    // Cortex-M chips have their own flash below this address (ARM calls this part "Code"). Flash
+    // above it is an external chip, which is often listed too and much larger.
+    static constexpr uint64_t kEndOfInternalFlash = 0x20000000;
+
+    // The program flash: the biggest non-volatile region inside the chip.
     const MemoryRegion* mainFlash() const {
         const MemoryRegion* best = nullptr;
         for (const MemoryRegion& r : regions) {
-            if (r.nonVolatile && (!best || r.size > best->size)) best = &r;
+            if (!r.nonVolatile) continue;
+            const bool internal = r.start < kEndOfInternalFlash;
+            const bool bestInternal = best && best->start < kEndOfInternalFlash;
+            if (!best || (internal && !bestInternal) || (internal == bestInternal && r.size > best->size)) best = &r;
         }
         return best;
     }

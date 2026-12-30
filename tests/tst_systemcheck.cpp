@@ -34,7 +34,35 @@ QString allText(const QList<CheckItem>& items) {
 class TestSystemCheck : public QObject {
     Q_OBJECT
 
+    static native::ProbeDescription attached(native::ProbeFamily family, const char* path, const char* driver, bool hid = false) {
+        return {family, 0x0483, 0x3748, "", "Some Probe", path, driver, hid};
+    }
+
 private slots:
+    void theNativeEngineNeedsNoProbeRs() {
+        using native::ProbeFamily;
+        SystemCheck::Input in;
+        in.windows = true;
+        in.nativeEngine = true;
+        QVERIFY(!SystemCheck::needsAttention(SystemCheck::evaluate(in)));  // no probe is no problem
+
+        in.attached = {attached(ProbeFamily::StLink, "path", "WINUSB"), attached(ProbeFamily::CmsisDap, "path", "WINUSB")};
+        QVERIFY(!SystemCheck::needsAttention(SystemCheck::evaluate(in)));
+        QVERIFY(!allText(SystemCheck::evaluate(in)).contains("probe-rs"));
+
+        in.attached = {attached(ProbeFamily::StLink, "", "")};
+        QVERIFY(SystemCheck::needsAttention(SystemCheck::evaluate(in)));
+        QVERIFY(allText(SystemCheck::evaluate(in)).contains("STSW-LINK009"));
+
+        in.attached = {attached(ProbeFamily::CmsisDap, "", "HIDUSB", true)};
+        QVERIFY(allText(SystemCheck::evaluate(in)).contains("CMSIS-DAP v1"));
+
+        in.attached = {attached(ProbeFamily::JLink, "", "JLINKARM")};
+        QVERIFY(SystemCheck::needsAttention(SystemCheck::evaluate(in)));
+        in.jlinkCommander = "C:/JLink.exe";
+        QVERIFY(!SystemCheck::needsAttention(SystemCheck::evaluate(in)));
+    }
+
     void everythingReady() {
         SystemCheck::Input in;
         in.probeRsPath = "C:/tools/probe-rs.exe";

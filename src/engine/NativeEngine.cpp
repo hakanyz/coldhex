@@ -184,7 +184,7 @@ struct NativeEngine::Session {
 };
 
 NativeEngine::NativeEngine(const QStringList& chipFolders, QObject* parent)
-    : IProgrammerEngine(parent), m_worker(new QObject), m_chips(chipFolders)
+    : IProgrammerEngine(parent), m_worker(new QObject), m_chips(chipFolders), m_memoryMaps(chipFolders)
 {
     m_worker->moveToThread(&m_thread);
     connect(&m_thread, &QThread::finished, m_worker, &QObject::deleteLater);
@@ -367,6 +367,86 @@ void NativeEngine::checkTargetConnection() {
             m_connected = false;
             emit logMessage("The target no longer answers. The connection is closed.", EngineLogLevel::Warning);
             emit disconnected();
+        }, Qt::QueuedConnection);
+    }, Qt::QueuedConnection);
+}
+
+ChipMemoryMap NativeEngine::queryMemoryMap(const QString& chipName, const QString& chipDescriptionPath) {
+    ChipMemoryMap map;
+    const std::optional<DatabaseChip> chip = m_memoryMaps.find(chipName, chipDescriptionPath);
+    if (!chip) return map;
+    for (const DatabaseChip::Region& r : chip->joinedRegions()) map.regions.append({r.start, r.size, r.nonVolatile});
+    return map;
+}
+
+void NativeEngine::requestChipList() {
+    QMetaObject::invokeMethod(m_worker, [this]() {
+        QList<ChipEntry> chips;
+        for (const ChipDatabase::Entry& e : m_chips.chips()) {
+            // The chips of resources/chips are added by ChipSelector together with the user's files.
+            chips.append({e.family, e.name, QString()});
+        }
+        // For a chip that is missing: everything but the flash works with these.
+        if (!chips.isEmpty()) {
+            for (const char* core : {"Cortex-M0", "Cortex-M0+", "Cortex-M3", "Cortex-M4", "Cortex-M7", "Cortex-M23", "Cortex-M33"}) {
+                chips.append({"Generic", core, QString()});
+            }
+        }
+        QMetaObject::invokeMethod(this, [this, chips]() {
+            emit chipListReady(!chips.isEmpty(), chips, chips.isEmpty() ? "The chip data of ColdHex is missing." : QString());
+        }, Qt::QueuedConnection);
+    }, Qt::QueuedConnection);
+}
+
+QList<ProbeInfo> NativeEngine::probesForList(const std::vector<native::ProbeDescription>& attached) {
+    QList<ProbeInfo> list;
+    for (const native::ProbeDescription& p : attached) {
+        if (p.path.empty() && p.family != native::ProbeFamily::JLink) continue;
+        ProbeInfo info;
+        info.vendorId = QString("%1").arg(p.vendorId, 4, 16, QLatin1Char('0')).toUpper();
+        info.productId = QString("%1").arg(p.productId, 4, 16, QLatin1Char('0')).toUpper();
+        // Without a ':' in it: the selector is split there.
+        const QString serial = QString::fromStdString(p.serial);
+        if (!serial.contains(':')) info.serialNumber = serial;
+        info.displayName = QString::fromStdString(p.name);
+        if (p.family == native::ProbeFamily::StLink) {
+            const bool v2 = p.productId == 0x3748;
+            const bool v3 = p.productId == 0x374D || p.productId == 0x374E || p.productId == 0x374F
+                            || p.productId == 0x3753 || p.productId == 0x3754 || p.productId == 0x3755 || p.productId == 0x3757;
+            info.displayName = v2 ? "STLink V2" : v3 ? "STLink V3" : "STLink V2-1";
+        }
+        info.identifier = info.displayName;
+        list.append(info);
+    }
+    return list;
+}
+
+void NativeEngine::requestProbeList() {
+    if (m_listing) return;
+    m_listing = true;
+    QMetaObject::invokeMethod(m_worker, [this]() {
+        const QList<ProbeInfo> probes = probesForList(native::listAttachedProbes());
+        QMetaObject::invokeMethod(this, [this, probes]() {
+            m_listing = false;
+            emit probeListReady(true, probes, QString());
+        }, Qt::QueuedConnection);
+    }, Qt::QueuedConnection);
+}
+
+void NativeEngine::describeProbe(const QString& selector) {
+    QMetaObject::invokeMethod(m_worker, [this, selector]() {
+        ProbeDetails details;
+        QString problem;
+        try {
+            const std::unique_ptr<native::DebugProbe> probe = openProbe(selector);
+            details.name = QString::fromStdString(probe->name());
+            details.firmware = QString::fromStdString(probe->firmware());
+            details.voltage = probe->targetVoltage().value_or(-1);
+        } catch (const std::exception& error) {
+            problem = QString::fromUtf8(error.what());
+        }
+        QMetaObject::invokeMethod(this, [this, selector, details, problem]() {
+            emit probeDescribed(selector, details, problem.isEmpty(), problem);
         }, Qt::QueuedConnection);
     }, Qt::QueuedConnection);
 }

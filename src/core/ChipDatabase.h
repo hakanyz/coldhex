@@ -32,7 +32,9 @@ struct DatabaseChip {
     QList<Region> regions;
     QList<Algorithm> algorithms;
 
-    // The largest flash: the one for the program.
+    // The regions with neighbouring flash banks joined, so that a program may span both.
+    QList<Region> joinedRegions() const;
+    // The flash for the program: the largest one inside the chip (below 0x20000000).
     const Region* mainFlash() const;
     // The algorithm that writes to this address, limited to flash the chip really has. Empty when
     // there is none.
@@ -53,12 +55,26 @@ public:
     std::optional<DatabaseChip> find(const QString& name, const QString& descriptionFile, QString* error = nullptr);
     int chipCount();
 
+    struct Entry {
+        QString family;
+        QString name;
+    };
+    // The built-in chips the engine can work with (those with a Cortex-M core), by family.
+    const QList<Entry>& chips();
+
     // The chip names and part numbers in a description, without reading the rest of it.
     static QStringList namesIn(const QString& yaml);
 
 private:
+    struct Outline {
+        QString name;
+        QStringList partNumbers;
+        QString core;  // type of the main core, for example "armv7em"
+    };
+    static QList<Outline> outlineOf(const QString& yaml, QString* family = nullptr);
     void buildIndex();
 
     QStringList m_folders;
     QHash<QString, QString> m_files;  // lower-case name -> file
+    QList<Entry> m_chips;
 };

@@ -514,7 +514,7 @@ if(COLDHEX_BUILD_TESTS)
         src/engine/IProgrammerEngine.h
     )
     target_include_directories(tst_systemcheck PRIVATE src)
-    target_link_libraries(tst_systemcheck PRIVATE Qt6::Core Qt6::Test)
+    target_link_libraries(tst_systemcheck PRIVATE coldhex_native Qt6::Core Qt6::Test)
     add_test(NAME tst_systemcheck COMMAND tst_systemcheck)
 
     add_executable(tst_usbscanner
