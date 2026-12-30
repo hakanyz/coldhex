@@ -164,8 +164,21 @@ private slots:
             switch (c[0]) {
             case 0x00: return c[1] == 0xFF ? Bytes{0, 2, uint8_t(packetSize), uint8_t(packetSize >> 8)} : Bytes{0, 0};
             case 0x05:
-                if (c[3] == 0x05) tar = c[4] | c[5] << 8 | c[6] << 16 | uint32_t(c[7]) << 24;  // AP write, TAR
-                return Bytes{5, 1, 1, 0, 0, 0, 0};
+            {
+                Bytes answer{5, c[2], 1};
+                size_t at = 3;
+                for (int i = 0; i < c[2]; ++i) {
+                    const uint8_t request = c[at++];
+                    if (request & 0x02) {
+                        for (int b = 0; b < 4; ++b) answer.push_back(uint8_t(tar >> (8 * b)));
+                        if (request == 0x0F) tar += 4;  // AP read, DRW
+                        continue;
+                    }
+                    if (request == 0x05) tar = c[at] | c[at + 1] << 8 | c[at + 2] << 16 | uint32_t(c[at + 3]) << 24;
+                    at += 4;
+                }
+                return answer;
+            }
             case 0x06: {
                 Bytes answer{6, c[2], c[3], 1};
                 for (int i = 0; i < c[2]; ++i) {
@@ -184,6 +197,17 @@ private slots:
         std::vector<uint32_t> exact(31);  // an answer of 4 + 31 * 4 = 128 bytes with large packets
         probe.readMemory(0x08000000, exact.data(), exact.size());
         QCOMPARE(exact.back(), uint32_t(0x08000000 + 4 * 30));
+
+        std::vector<uint32_t> few(5);  // short reads go out as single accesses in one message
+        probe.readMemory(0x080003F8, few.data(), few.size());
+        for (size_t i = 0; i < few.size(); ++i) QCOMPARE(few[i], uint32_t(0x080003F8 + 4 * i));
+
+        std::vector<DebugProbe::WordAccess> scattered;  // reads and writes mixed, several messages
+        for (uint32_t i = 0; i < 12; ++i) scattered.push_back({0x20000000 + 0x100 * i, i % 3 == 0, 7});
+        const std::vector<uint32_t> values = probe.accessWords(scattered);
+        QCOMPARE(int(values.size()), 8);
+        QCOMPARE(values.front(), 0x20000100u);
+        QCOMPARE(values.back(), 0x20000B00u);
     }
 
     void cmsisDapClearsTheErrorAfterARefusedAccess() {
@@ -191,17 +215,22 @@ private slots:
         CmsisDapProbe probe(std::make_unique<ScriptedPipe>([&](const Bytes& c) -> Bytes {
             if (c[0] == 0x00) return {0, 0};
             if (c[0] == 0x05 && c[3] == 0x00) cleared = c[4] == 0x1E;  // DP write, ABORT
-            if (c[0] == 0x06) return {6, 0, 0, 4};                      // FAULT
+            // The chip refuses what is read through its memory port: answer FAULT.
+            if (c[0] == 0x05 && c.back() == 0x0F) return {5, uint8_t(c[2] - 1), 4};
+            if (c[0] == 0x06) return {6, 0, 0, 4};
             return {c[0], 1, 1};
         }), "fake");
-        uint32_t word = 0;
-        try {
-            probe.readMemory(0xF0000000, &word, 1);
-            QFAIL("no error");
-        } catch (const ProbeError& error) {
-            QCOMPARE(error.kind(), ProbeError::Kind::Fault);
+        for (size_t count : {1, 12}) {  // a short and a long read take different ways
+            cleared = false;
+            std::vector<uint32_t> words(count);
+            try {
+                probe.readMemory(0xF0000000, words.data(), count);
+                QFAIL("no error");
+            } catch (const ProbeError& error) {
+                QCOMPARE(error.kind(), ProbeError::Kind::Fault);
+            }
+            QVERIFY(cleared);
         }
-        QVERIFY(cleared);
     }
 
     void normalConnectDoesNotDisturbTheProgram() {

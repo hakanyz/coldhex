@@ -5,6 +5,7 @@
 #include <chrono>
 #include <optional>
 #include <string>
+#include <vector>
 
 namespace native {
 
@@ -39,6 +40,19 @@ public:
     bool isHalted();
     void halt();
     void run();
+    // Waits until the chip stops by itself (at a breakpoint or in a fault). `what` is the error text.
+    void waitForHalt(const char* what, std::chrono::milliseconds timeout = std::chrono::milliseconds(1000));
+    // Stops the chip when its program crashes, instead of letting it run into its fault handler.
+    // Ends with disconnect() and reset().
+    void catchFaults();
+    // Core registers while the chip is halted: 0 to 12, 13 = SP, 14 = LR, 15 = PC, 16 = xPSR.
+    uint32_t readRegister(int number);
+    void writeRegister(int number, uint32_t value);
+    struct RegisterValue {
+        int number;
+        uint32_t value;
+    };
+    void writeRegisters(const std::vector<RegisterValue>& registers);
     // Restart through the debug port; needs no reset pin.
     void reset();
     void resetAndHalt();
@@ -49,10 +63,10 @@ public:
 
 private:
     void enableDebug();
-    void setResetCatch(bool enabled);
+    void changeCatches(uint32_t set, uint32_t clear);
     void requestSystemReset();
     bool resetPinHoldsChip();
-    void waitForHalt(const char* what);
+    void waitForRegisterTransfer();
     // Reads DHCSR, also while a restarting chip does not answer for a moment.
     uint32_t readStatusPatiently(std::chrono::steady_clock::time_point end);
 

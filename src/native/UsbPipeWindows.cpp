@@ -231,6 +231,14 @@ std::vector<ProbeDescription> listUsbProbes() {
         if (instanceId.find(L"&MI_") != std::wstring::npos && CM_Get_Parent(&parent, device.DevInst, 0) == CR_SUCCESS
             && CM_Get_Device_IDW(parent, idBuffer, MAX_DEVICE_ID_LEN, 0) == CR_SUCCESS) {
             probe.serial = serialFromInstance(idBuffer);
+            // The name of the whole device ("ColdHex Link") says more than that of the interface.
+            DeviceList whole(SetupDiCreateDeviceInfoList(nullptr, nullptr));
+            SP_DEVINFO_DATA parentData = {};
+            parentData.cbSize = sizeof(parentData);
+            if (whole.valid() && SetupDiOpenDeviceInfoW(whole.handle, idBuffer, nullptr, 0, &parentData)) {
+                const std::wstring parentName = reportedName(whole.handle, parentData);
+                if (!parentName.empty()) probe.name = toUtf8(parentName);
+            }
         }
 
         // Some probes offer the same thing on two interfaces: keep the first.

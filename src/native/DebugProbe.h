@@ -5,12 +5,14 @@
 #include <optional>
 #include <stdexcept>
 #include <string>
+#include <vector>
 
 // ColdHex's own probe drivers, written in plain C++17 (no Qt, no third-party library).
 //
 //   UsbPipe      moves bytes to and from the probe
 //   DebugProbe   speaks the language of one probe family (ST-Link, CMSIS-DAP)
 //   ArmTarget    connects to, halts and resets a Cortex-M chip through any DebugProbe
+//   FlashProgrammer  erases, writes and verifies its flash with a FlashAlgorithm (.FLM file)
 //
 // Failures are reported by throwing ProbeError.
 namespace native {
@@ -24,7 +26,10 @@ public:
         Fault,        // the chip refused the access
         Timeout,      // the chip did not reach the expected state in time
         Unsupported,  // the probe or its firmware cannot do this
-        Protocol      // an answer that makes no sense
+        Protocol,     // an answer that makes no sense
+        Flash,        // the flash could not be erased or written
+        Mismatch,     // the chip holds other data than expected
+        Cancelled     // stopped by the user
     };
 
     ProbeError(Kind kind, const std::string& text) : std::runtime_error(text), m_kind(kind) {}
@@ -64,6 +69,22 @@ public:
     // Memory of the chip in 32-bit words, through access port 0. Addresses are multiples of 4.
     virtual void readMemory(uint32_t address, uint32_t* words, size_t count) = 0;
     virtual void writeMemory(uint32_t address, const uint32_t* words, size_t count) = 0;
+
+    // Single words anywhere in memory, strictly in this order. A probe that can send several at once
+    // overrides this. Returns the values of the reads.
+    struct WordAccess {
+        uint32_t address;
+        bool write;
+        uint32_t value;  // for writes
+    };
+    virtual std::vector<uint32_t> accessWords(const std::vector<WordAccess>& accesses) {
+        std::vector<uint32_t> values;
+        for (const WordAccess& access : accesses) {
+            if (access.write) writeWord(access.address, access.value);
+            else values.push_back(readWord(access.address));
+        }
+        return values;
+    }
 
     uint32_t readWord(uint32_t address) {
         uint32_t value = 0;

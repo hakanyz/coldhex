@@ -29,6 +29,7 @@ public:
     void writeAp(uint8_t ap, uint8_t address, uint32_t value) override;
     void readMemory(uint32_t address, uint32_t* words, size_t count) override;
     void writeMemory(uint32_t address, const uint32_t* words, size_t count) override;
+    std::vector<uint32_t> accessWords(const std::vector<WordAccess>& accesses) override;
 
 private:
     using Bytes = std::vector<uint8_t>;
@@ -42,9 +43,17 @@ private:
     void sendBits(const Bytes& bits, int count);
     // One register access; `request` is the request byte of DAP_Transfer.
     uint32_t transfer(uint8_t request, uint32_t value);
+    // Several register accesses in one USB message, which is much faster than one by one. Returns
+    // the values of the reads. At most 10 at a time: they have to fit into a USB packet of 64 bytes.
+    struct Access {
+        uint8_t request;
+        uint32_t value;  // for writes
+    };
+    std::vector<uint32_t> transferAll(const std::vector<Access>& accesses);
     void checkAcknowledge(uint8_t answer);
     void selectBank(uint8_t ap, uint8_t address);
-    void prepareMemoryAccess(uint32_t address);
+    void prepareMemoryAccess();
+    bool addressIsSet(uint32_t address) const;
 
     std::unique_ptr<UsbPipe> m_pipe;
     std::string m_name;

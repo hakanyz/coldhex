@@ -30,6 +30,7 @@ constexpr uint8_t DP_ABORT = 0x00;
 constexpr uint8_t DP_IDCODE = 0x00;
 constexpr uint8_t DP_CTRL_STAT = 0x04;
 constexpr uint8_t DP_SELECT = 0x08;
+constexpr uint8_t DP_RDBUFF = 0x0C;
 constexpr uint32_t kClearErrors = 0x1E;
 constexpr uint32_t kPowerRequest = 0x50000000;
 constexpr uint32_t kPowerReady = 0xA0000000;
@@ -186,14 +187,26 @@ void CmsisDapProbe::checkAcknowledge(uint8_t answer) {
 }
 
 uint32_t CmsisDapProbe::transfer(uint8_t request, uint32_t value) {
-    Bytes packet{DAP_TRANSFER, 0, 1, request};
-    const bool read = (request & kRead) != 0;
-    if (!read) appendWord(packet, value);
-    const Bytes answer = command(packet, 3);
-    checkAcknowledge(answer[2]);
-    if (!read) return 0;
-    if (answer.size() < 7) throw ProbeError(ProbeError::Kind::Protocol, "the CMSIS-DAP probe sent an unexpected answer");
-    return wordAt(answer, 3);
+    const std::vector<uint32_t> values = transferAll({{request, value}});
+    return values.empty() ? 0 : values.front();
+}
+
+std::vector<uint32_t> CmsisDapProbe::transferAll(const std::vector<Access>& accesses) {
+    Bytes packet{DAP_TRANSFER, 0, uint8_t(accesses.size())};
+    size_t reads = 0;
+    for (const Access& access : accesses) {
+        packet.push_back(access.request);
+        if (access.request & kRead) ++reads;
+        else appendWord(packet, access.value);
+    }
+    const Bytes answer = command(packet, 3, 3 + 4 * reads);
+    checkAcknowledge(answer[2]);  // of the last access that was tried
+    if (answer[1] != accesses.size() || answer.size() < 3 + 4 * reads) {
+        throw ProbeError(ProbeError::Kind::Protocol, "the CMSIS-DAP probe sent an unexpected answer");
+    }
+    std::vector<uint32_t> values(reads);
+    for (size_t i = 0; i < reads; ++i) values[i] = wordAt(answer, 3 + 4 * i);
+    return values;
 }
 
 uint32_t CmsisDapProbe::readDp(uint8_t address) {
@@ -224,23 +237,58 @@ void CmsisDapProbe::writeAp(uint8_t ap, uint8_t address, uint32_t value) {
     transfer(uint8_t(kAccessPort | (address & 0x0C)), value);
 }
 
-void CmsisDapProbe::prepareMemoryAccess(uint32_t address) {
+void CmsisDapProbe::prepareMemoryAccess() {
     if (!m_wordAccess) {
         writeAp(0, AP_CSW, kWordAccess);
         m_wordAccess = true;
     }
-    // After a block the chip already points at the next word, except at the end of a window.
-    if (m_nextAddress == address && address % kAddressWindow != 0) {
-        selectBank(0, AP_DRW);
-        return;
+    selectBank(0, AP_DRW);
+}
+
+// After a block the chip already points at the next word, except at the end of a window.
+bool CmsisDapProbe::addressIsSet(uint32_t address) const {
+    return m_nextAddress == address && address % kAddressWindow != 0;
+}
+
+std::vector<uint32_t> CmsisDapProbe::accessWords(const std::vector<WordAccess>& accesses) {
+    constexpr size_t kPerMessage = 5;  // 3 + 5 * (5 + 5) + 1 bytes fit into a packet of 64
+    std::vector<uint32_t> values;
+    if (accesses.empty()) return values;
+    prepareMemoryAccess();
+    for (size_t i = 0; i < accesses.size(); i += kPerMessage) {
+        std::vector<Access> message;
+        const size_t end = std::min(i + kPerMessage, accesses.size());
+        for (size_t k = i; k < end; ++k) {
+            message.push_back({uint8_t(kAccessPort | AP_TAR), accesses[k].address});
+            if (accesses[k].write) message.push_back({uint8_t(kAccessPort | AP_DRW), accesses[k].value});
+            else message.push_back({uint8_t(kAccessPort | kRead | AP_DRW), 0});
+        }
+        message.push_back({uint8_t(kRead | DP_RDBUFF), 0});  // shows whether the last write was refused
+        m_nextAddress.reset();
+        std::vector<uint32_t> part = transferAll(message);
+        part.pop_back();
+        values.insert(values.end(), part.begin(), part.end());
     }
-    writeAp(0, AP_TAR, address);
+    return values;
 }
 
 void CmsisDapProbe::readMemory(uint32_t address, uint32_t* words, size_t count) {
     while (count > 0) {
         const size_t part = std::min({count, size_t(kAddressWindow - address % kAddressWindow) / 4, (m_packetSize - 4) / 4});
-        prepareMemoryAccess(address);
+        prepareMemoryAccess();
+        if (part <= 8) {
+            std::vector<Access> accesses;
+            if (!addressIsSet(address)) accesses.push_back({uint8_t(kAccessPort | AP_TAR), address});
+            accesses.insert(accesses.end(), part, {uint8_t(kAccessPort | kRead | AP_DRW), 0});
+            const std::vector<uint32_t> values = transferAll(accesses);
+            std::copy(values.begin(), values.end(), words);
+            words += part;
+            count -= part;
+            address += uint32_t(4 * part);
+            m_nextAddress = address;
+            continue;
+        }
+        if (!addressIsSet(address)) writeAp(0, AP_TAR, address);
         const Bytes answer = command({DAP_TRANSFER_BLOCK, 0, uint8_t(part), uint8_t(part >> 8),
                                       uint8_t(kAccessPort | kRead | AP_DRW)}, 4, 4 + 4 * part);
         checkAcknowledge(answer[3]);
@@ -258,7 +306,20 @@ void CmsisDapProbe::readMemory(uint32_t address, uint32_t* words, size_t count) 
 void CmsisDapProbe::writeMemory(uint32_t address, const uint32_t* words, size_t count) {
     while (count > 0) {
         const size_t part = std::min({count, size_t(kAddressWindow - address % kAddressWindow) / 4, (m_packetSize - 5) / 4});
-        prepareMemoryAccess(address);
+        prepareMemoryAccess();
+        if (part <= 8) {
+            std::vector<Access> accesses;
+            if (!addressIsSet(address)) accesses.push_back({uint8_t(kAccessPort | AP_TAR), address});
+            for (size_t i = 0; i < part; ++i) accesses.push_back({uint8_t(kAccessPort | AP_DRW), words[i]});
+            accesses.push_back({uint8_t(kRead | DP_RDBUFF), 0});  // shows whether the last write was refused
+            transferAll(accesses);
+            words += part;
+            count -= part;
+            address += uint32_t(4 * part);
+            m_nextAddress = address;
+            continue;
+        }
+        if (!addressIsSet(address)) writeAp(0, AP_TAR, address);
         Bytes request{DAP_TRANSFER_BLOCK, 0, uint8_t(part), uint8_t(part >> 8), uint8_t(kAccessPort | AP_DRW)};
         for (size_t i = 0; i < part; ++i) appendWord(request, words[i]);
         const Bytes answer = command(request, 4);
@@ -267,7 +328,7 @@ void CmsisDapProbe::writeMemory(uint32_t address, const uint32_t* words, size_t 
             throw ProbeError(ProbeError::Kind::Protocol, "the CMSIS-DAP probe wrote fewer words than asked for");
         }
         // The chip reports a refused write only with the next access: ask before going on.
-        readDp(0x0C);
+        readDp(DP_RDBUFF);
         words += part;
         count -= part;
         address += uint32_t(4 * part);

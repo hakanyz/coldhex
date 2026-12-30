@@ -13,14 +13,20 @@ using std::chrono::milliseconds;
 constexpr uint32_t CPUID = 0xE000ED00;
 constexpr uint32_t AIRCR = 0xE000ED0C;
 constexpr uint32_t DHCSR = 0xE000EDF0;
+constexpr uint32_t DCRSR = 0xE000EDF4;  // selects a core register
+constexpr uint32_t DCRDR = 0xE000EDF8;  // its value
 constexpr uint32_t DEMCR = 0xE000EDFC;
 
 constexpr uint32_t DHCSR_KEY = 0xA05F0000;
 constexpr uint32_t C_DEBUGEN = 1u << 0;
 constexpr uint32_t C_HALT = 1u << 1;
+constexpr uint32_t S_REGRDY = 1u << 16;
 constexpr uint32_t S_HALT = 1u << 17;
+constexpr uint32_t S_LOCKUP = 1u << 19;
+constexpr uint32_t REGISTER_WRITE = 1u << 16;
 constexpr uint32_t S_RESET_ST = 1u << 25;  // "was in reset since the last read"
 constexpr uint32_t VC_CORERESET = 1u << 0;
+constexpr uint32_t VC_HARDERR = 1u << 10;
 constexpr uint32_t RESET_REQUEST = 0x05FA0004;
 
 constexpr milliseconds kHaltTimeout{1000};
@@ -99,13 +105,13 @@ ConnectReport ArmTarget::connect(ConnectMode mode) {
             m_connected = true;
             // The catch only works with debugging switched on, so that has to come first.
             enableDebug();
-            setResetCatch(true);
+            changeCatches(VC_CORERESET, 0);
             report.resetPinWorks = resetPinHoldsChip();
             hold.release();
         }
         if (!report.resetPinWorks) requestSystemReset();
         waitForHalt("the chip did not stop after the reset");
-        setResetCatch(false);
+        changeCatches(0, VC_CORERESET);
     }
 
     report.debugPortId = m_probe.readDp(0x00);
@@ -119,7 +125,7 @@ void ArmTarget::disconnect() {
     if (!m_connected) return;
     m_connected = false;
     try {
-        setResetCatch(false);
+        changeCatches(0, VC_CORERESET | VC_HARDERR);
         m_probe.writeWord(DHCSR, DHCSR_KEY);  // no halt request, debugging off: the program runs
     } catch (const ProbeError&) {
         // The chip no longer answers. The probe still has to be released.
@@ -132,9 +138,13 @@ void ArmTarget::enableDebug() {
     if ((status & C_DEBUGEN) == 0) m_probe.writeWord(DHCSR, DHCSR_KEY | C_DEBUGEN);
 }
 
-void ArmTarget::setResetCatch(bool enabled) {
+void ArmTarget::catchFaults() {
+    changeCatches(VC_HARDERR, 0);
+}
+
+void ArmTarget::changeCatches(uint32_t set, uint32_t clear) {
     const uint32_t old = m_probe.readWord(DEMCR);
-    const uint32_t wanted = enabled ? (old | VC_CORERESET) : (old & ~VC_CORERESET);
+    const uint32_t wanted = (old & ~clear) | set;
     if (wanted != old) m_probe.writeWord(DEMCR, wanted);
 }
 
@@ -166,11 +176,52 @@ uint32_t ArmTarget::readStatusPatiently(Clock::time_point end) {
     }
 }
 
-void ArmTarget::waitForHalt(const char* what) {
-    const auto end = Clock::now() + kHaltTimeout;
-    while ((readStatusPatiently(end) & S_HALT) == 0) {
+void ArmTarget::waitForHalt(const char* what, milliseconds timeout) {
+    const auto end = Clock::now() + timeout;
+    for (int polls = 0;; ++polls) {
+        const uint32_t status = readStatusPatiently(end);
+        if (status & S_HALT) return;
+        // Not at the first look: a chip that is just being stopped may still show the old state.
+        if ((status & S_LOCKUP) && polls > 20) throw ProbeError(ProbeError::Kind::Fault, "the program on the chip crashed");
         if (Clock::now() > end) throw ProbeError(ProbeError::Kind::Timeout, what);
-        std::this_thread::sleep_for(milliseconds(1));
+        // Short waits are common (one flash page), and sleeping can take far longer than asked.
+        if (polls > 20) std::this_thread::sleep_for(milliseconds(1));
+    }
+}
+
+void ArmTarget::waitForRegisterTransfer() {
+    const auto end = Clock::now() + kHaltTimeout;
+    while ((m_probe.readWord(DHCSR) & S_REGRDY) == 0) {
+        if (Clock::now() > end) throw ProbeError(ProbeError::Kind::Timeout, "the chip does not give access to its registers");
+    }
+}
+
+uint32_t ArmTarget::readRegister(int number) {
+    m_probe.writeWord(DCRSR, uint32_t(number));
+    waitForRegisterTransfer();
+    return m_probe.readWord(DCRDR);
+}
+
+void ArmTarget::writeRegister(int number, uint32_t value) {
+    m_probe.writeWord(DCRDR, value);
+    m_probe.writeWord(DCRSR, uint32_t(number) | REGISTER_WRITE);
+    waitForRegisterTransfer();
+}
+
+void ArmTarget::writeRegisters(const std::vector<RegisterValue>& registers) {
+    // The chip takes each value long before the next one arrives over the debug link. Whether that
+    // was so is asked after every single register; if not, all are written again one by one.
+    std::vector<DebugProbe::WordAccess> accesses;
+    for (const RegisterValue& r : registers) {
+        accesses.push_back({DCRDR, true, r.value});
+        accesses.push_back({DCRSR, true, uint32_t(r.number) | REGISTER_WRITE});
+        accesses.push_back({DHCSR, false, 0});
+    }
+    for (uint32_t status : m_probe.accessWords(accesses)) {
+        if (status & S_REGRDY) continue;
+        waitForRegisterTransfer();
+        for (const RegisterValue& r : registers) writeRegister(r.number, r.value);
+        return;
     }
 }
 
@@ -188,7 +239,7 @@ void ArmTarget::run() {
 }
 
 void ArmTarget::reset() {
-    setResetCatch(false);
+    changeCatches(0, VC_CORERESET | VC_HARDERR);
     // A chip that is halted now would stay halted after the restart.
     run();
     m_probe.readWord(DHCSR);  // clears S_RESET_ST
@@ -201,11 +252,11 @@ void ArmTarget::reset() {
 
 void ArmTarget::resetAndHalt() {
     enableDebug();
-    setResetCatch(true);
+    changeCatches(VC_CORERESET, 0);
     m_probe.readWord(DHCSR);  // clears S_RESET_ST
     requestSystemReset();
     waitForHalt("the chip did not stop after the reset");
-    setResetCatch(false);
+    changeCatches(0, VC_CORERESET);
 }
 
 }  // namespace native

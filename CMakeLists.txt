@@ -33,6 +33,10 @@ add_library(coldhex_native STATIC
     src/native/CmsisDapProbe.cpp
     src/native/ArmTarget.h
     src/native/ArmTarget.cpp
+    src/native/FlashAlgorithm.h
+    src/native/FlashAlgorithm.cpp
+    src/native/FlashProgrammer.h
+    src/native/FlashProgrammer.cpp
 )
 set_target_properties(coldhex_native PROPERTIES AUTOMOC OFF AUTORCC OFF AUTOUIC OFF)
 target_compile_options(coldhex_native PRIVATE -Wall -Wextra)
@@ -275,10 +279,17 @@ if(COLDHEX_BUILD_TESTS)
     target_link_libraries(tst_nativeprobe PRIVATE coldhex_native Qt6::Core Qt6::Test)
     add_test(NAME tst_nativeprobe COMMAND tst_nativeprobe)
 
-    # Needs a probe and a board, so it is only built on request and is not run by ctest.
-    add_executable(hardware_nativeprobe EXCLUDE_FROM_ALL tests/hardware_nativeprobe.cpp)
-    target_include_directories(hardware_nativeprobe PRIVATE src)
-    target_link_libraries(hardware_nativeprobe PRIVATE coldhex_native)
+    add_executable(tst_nativeflash tests/tst_nativeflash.cpp)
+    target_include_directories(tst_nativeflash PRIVATE src)
+    target_link_libraries(tst_nativeflash PRIVATE coldhex_native Qt6::Core Qt6::Test)
+    add_test(NAME tst_nativeflash COMMAND tst_nativeflash)
+
+    # These need a probe and a board, so they are only built on request and are not run by ctest.
+    foreach(name hardware_nativeprobe hardware_nativeflash)
+        add_executable(${name} EXCLUDE_FROM_ALL tests/${name}.cpp)
+        target_include_directories(${name} PRIVATE src)
+        target_link_libraries(${name} PRIVATE coldhex_native)
+    endforeach()
 
     add_executable(tst_flashcoordinator
         tests/tst_flashcoordinator.cpp
