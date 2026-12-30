@@ -250,6 +250,23 @@ private slots:
         QCOMPARE(int(a.sectorsIn(0x08000000, 0x40000).size()), 6);
     }
 
+    void canBeRestrictedToTheRealFlash() {
+        FlashAlgorithm a = FlashAlgorithm::fromFlm(makeFlm());
+        a.restrictTo(0x08000000, 0x20000);
+        QCOMPARE(int(a.sectors.size()), 5);
+        QCOMPARE(a.flashSize, 0x20000u);
+        QVERIFY_EXCEPTION_THROWN(a.restrictTo(0x20000000, 0x1000), std::runtime_error);
+
+        SimulatedChip chip;
+        ArmTarget target(chip);
+        FlashAlgorithm small = FlashAlgorithm::fromFlm(makeFlm());
+        small.restrictTo(0x08000000, 0x20000);
+        FlashProgrammer programmer(target, small, {kRam, 0x10000});
+        programmer.eraseAll();
+        QCOMPARE(int(chip.erased.size()), 5);
+        QCOMPARE(errorOf([&] { programmer.program({{0x0801FFFF, pattern(2, 1)}}); }), ProbeError::Kind::Unsupported);
+    }
+
     void programsOverOldDataAndVerifies() {
         SimulatedChip chip;
         ArmTarget target(chip);

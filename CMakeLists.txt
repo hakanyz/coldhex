@@ -37,6 +37,8 @@ add_library(coldhex_native STATIC
     src/native/FlashAlgorithm.cpp
     src/native/FlashProgrammer.h
     src/native/FlashProgrammer.cpp
+    src/native/ZipArchive.h
+    src/native/ZipArchive.cpp
 )
 set_target_properties(coldhex_native PROPERTIES AUTOMOC OFF AUTORCC OFF AUTOUIC OFF)
 target_compile_options(coldhex_native PRIVATE -Wall -Wextra)
@@ -284,12 +286,23 @@ if(COLDHEX_BUILD_TESTS)
     target_link_libraries(tst_nativeflash PRIVATE coldhex_native Qt6::Core Qt6::Test)
     add_test(NAME tst_nativeflash COMMAND tst_nativeflash)
 
+    add_executable(tst_chippack
+        tests/tst_chippack.cpp
+        src/core/ChipPack.h
+        src/core/ChipPack.cpp
+    )
+    target_include_directories(tst_chippack PRIVATE src)
+    target_link_libraries(tst_chippack PRIVATE coldhex_native Qt6::Core Qt6::Test)
+    add_test(NAME tst_chippack COMMAND tst_chippack)
+
     # These need a probe and a board, so they are only built on request and are not run by ctest.
     foreach(name hardware_nativeprobe hardware_nativeflash)
         add_executable(${name} EXCLUDE_FROM_ALL tests/${name}.cpp)
         target_include_directories(${name} PRIVATE src)
         target_link_libraries(${name} PRIVATE coldhex_native)
     endforeach()
+    target_sources(hardware_nativeflash PRIVATE src/core/ChipPack.cpp)
+    target_link_libraries(hardware_nativeflash PRIVATE Qt6::Core)
 
     add_executable(tst_flashcoordinator
         tests/tst_flashcoordinator.cpp

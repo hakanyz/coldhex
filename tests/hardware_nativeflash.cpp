@@ -1,8 +1,9 @@
 // Tries erasing, writing and verifying on a real board. It DESTROYS the content of the flash, but
 // can save it first and write it back at the end. Not part of the automated tests.
 //
-//   hardware_nativeflash <algorithm.FLM> <part of the probe's name or serial> <RAM in KiB>
+//   hardware_nativeflash <file.pack or file.pdsc> <chip> <part of the probe's name or serial>
 //                        [speed in kHz] [--backup FILE] [--quick]
+#include "core/ChipPack.h"
 #include "native/CmsisDapProbe.h"
 #include "native/FlashProgrammer.h"
 #include "native/StLinkProbe.h"
@@ -12,7 +13,6 @@
 #include <cstdlib>
 #include <cstring>
 #include <fstream>
-#include <iterator>
 
 using namespace native;
 
@@ -63,7 +63,7 @@ void check(bool ok, const char* what) {
 
 int main(int argc, char** argv) {
     if (argc < 4) {
-        std::printf("usage: %s algorithm.FLM probe-name-or-serial ram-KiB [kHz] [--backup FILE] [--quick]\n", argv[0]);
+        std::printf("usage: %s file.pack chip probe-name-or-serial [kHz] [--backup FILE] [--quick]\n", argv[0]);
         return 2;
     }
     uint32_t speed = 4000;
@@ -76,9 +76,20 @@ int main(int argc, char** argv) {
     }
 
     try {
-        std::ifstream file(argv[1], std::ios::binary);
-        const FlashAlgorithm algorithm = FlashAlgorithm::fromFlm(
-            std::vector<uint8_t>(std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>()));
+        QString error;
+        const ChipPack pack = ChipPack::open(QString::fromLocal8Bit(argv[1]), &error);
+        check(!pack.chips().isEmpty(), qPrintable(error));
+        const PackChip* chip = pack.findChip(argv[2]);
+        check(chip != nullptr, "the pack does not know this chip");
+        const PackAlgorithm* entry = chip->flashAlgorithm();
+        const std::optional<PackMemory> ram = chip->algorithmRam();
+        check(entry && ram, "the pack has no flash algorithm or no RAM for this chip");
+        const QByteArray flm = pack.readFile(entry->file, &error);
+        check(!flm.isEmpty(), qPrintable(error));
+        FlashAlgorithm algorithm = FlashAlgorithm::fromFlm(std::vector<uint8_t>(flm.begin(), flm.end()));
+        algorithm.restrictTo(entry->start, entry->size);
+        std::printf("%s %s: %s, %s, RAM 0x%08X %u KiB\n", qPrintable(pack.name()), qPrintable(pack.version()),
+                    qPrintable(chip->name), qPrintable(entry->file), unsigned(ram->start), unsigned(ram->size / 1024));
         std::printf("%s: 0x%08X, %u KiB, %zu sectors, pages of %u bytes\n", algorithm.name.c_str(),
                     unsigned(algorithm.flashStart), unsigned(algorithm.flashSize / 1024), algorithm.sectors.size(),
                     unsigned(algorithm.pageSize));
@@ -86,7 +97,7 @@ int main(int argc, char** argv) {
         const ProbeDescription* chosen = nullptr;
         const std::vector<ProbeDescription> probes = listUsbProbes();
         for (const ProbeDescription& p : probes) {
-            if (p.name.find(argv[2]) != std::string::npos || p.serial.find(argv[2]) != std::string::npos) chosen = &p;
+            if (p.name.find(argv[3]) != std::string::npos || p.serial.find(argv[3]) != std::string::npos) chosen = &p;
         }
         check(chosen != nullptr, "no such probe");
         std::unique_ptr<DebugProbe> probe;
@@ -97,7 +108,7 @@ int main(int argc, char** argv) {
         const ConnectReport report = target.connect(ConnectMode::UnderReset);
         std::printf("%s at %u kHz, %s\n", probe->name().c_str(), actual, report.core.c_str());
 
-        FlashProgrammer programmer(target, algorithm, {0x20000000, uint32_t(std::atoi(argv[3])) * 1024});
+        FlashProgrammer programmer(target, algorithm, {ram->start, ram->size});
         const uint32_t base = algorithm.flashStart;
         std::vector<uint8_t> backup;
         if (!backupFile.empty()) {

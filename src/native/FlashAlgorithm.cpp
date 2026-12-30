@@ -189,6 +189,16 @@ FlashAlgorithm FlashAlgorithm::fromFlm(const std::vector<uint8_t>& data) {
     return result;
 }
 
+void FlashAlgorithm::restrictTo(uint32_t start, uint32_t size) {
+    const uint64_t end = uint64_t(start) + size;
+    sectors.erase(std::remove_if(sectors.begin(), sectors.end(), [&](const Sector& s) {
+        return s.address < start || uint64_t(s.address) + s.size > end;
+    }), sectors.end());
+    if (sectors.empty()) invalid("it is made for another flash area");
+    flashStart = sectors.front().address;
+    flashSize = sectors.back().address + sectors.back().size - flashStart;
+}
+
 std::vector<FlashAlgorithm::Sector> FlashAlgorithm::sectorsIn(uint32_t start, uint32_t size) const {
     std::vector<Sector> found;
     const uint64_t end = uint64_t(start) + size;

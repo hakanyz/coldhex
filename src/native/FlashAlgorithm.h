@@ -37,6 +37,11 @@ struct FlashAlgorithm {
     // Reads the content of a .FLM file. Throws std::runtime_error when it is not a usable one.
     static FlashAlgorithm fromFlm(const std::vector<uint8_t>& file);
 
+    // Forgets every sector that is not completely inside [start, start + size). One algorithm often
+    // serves chips of several sizes, and the flash it describes may be larger than the real one.
+    // Throws std::runtime_error when nothing is left.
+    void restrictTo(uint32_t start, uint32_t size);
+
     uint32_t flashEnd() const { return flashStart + flashSize; }
     // The sectors that contain at least one byte of [start, start + size).
     std::vector<Sector> sectorsIn(uint32_t start, uint32_t size) const;
