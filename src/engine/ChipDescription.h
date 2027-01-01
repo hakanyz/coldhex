@@ -4,9 +4,9 @@
 #include <QStringList>
 #include "ChipMemory.h"
 
-// Reads the chip names out of a probe-rs target description (the YAML produced by
+// Reads the chip names out of a chip description file (the YAML produced by
 // target-gen from a CMSIS-Pack). Only the family name and the variant names are
-// needed here; probe-rs itself loads the file when --chip-description-path is given.
+// needed here; ChipDatabase reads the rest.
 class ChipDescription {
 public:
     static QString familyName(const QString& yamlText);

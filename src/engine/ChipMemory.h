@@ -11,14 +11,14 @@ struct MemoryRegion {
     uint64_t end() const { return start + size; }
 };
 
-// The memory layout of a chip as described by probe-rs or a chip description file.
+// The memory layout of a chip as its description file tells it.
 class ChipMemoryMap {
 public:
     QList<MemoryRegion> regions;
 
     bool isValid() const { return !regions.isEmpty(); }
 
-    // The program flash. Not simply the biggest non-volatile region: probe-rs also lists external
+    // The program flash. Not simply the biggest non-volatile region: the data also lists external
     // flash chips (0x90000000 on many STM32), second addresses of the same flash and option bytes.
     const MemoryRegion* mainFlash() const {
         constexpr uint64_t kUsualStart = 0x08000000;         // STM32, GD32, AT32, APM32 and more

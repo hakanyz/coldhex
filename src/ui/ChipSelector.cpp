@@ -1,6 +1,5 @@
 #include "ChipSelector.h"
 #include "core/ChipCatalog.h"
-#include "engine/BundledChips.h"
 #include "engine/ChipDescription.h"
 #include <QComboBox>
 #include <QCompleter>
@@ -8,7 +7,6 @@
 #include <QFileInfo>
 #include <QLineEdit>
 #include <QMessageBox>
-#include <QStandardPaths>
 #include <QStringListModel>
 #include <QTimer>
 
@@ -80,7 +78,7 @@ QString ChipSelector::descriptionFileFor(const QString& chip) const {
     return e ? e->descriptionFile : QString();
 }
 
-// Returns false (after telling the user) when the chip name is not known to probe-rs.
+// Returns false (after telling the user) when the chip name is not known.
 bool ChipSelector::resolve(QString& chip) {
     chip = chipText();
     if (chip.isEmpty()) {
@@ -132,18 +130,12 @@ void ChipSelector::onManufacturerChanged(const QString& manufacturer) {
     }
 }
 
-// Merges the chips of probe-rs with those of the bundled and user-added chip description files
+// Merges the built-in chips with those of the user-added chip description files
 // and refreshes the manufacturer and model boxes.
 void ChipSelector::rebuildCatalog() {
     m_chips = m_builtinChips;
 
-    QStringList descriptionFiles = BundledChips::extract(":/chips",
-        QStandardPaths::writableLocation(QStandardPaths::AppDataLocation) + "/chips");
     for (const QString& path : m_customChipFiles) {
-        if (!descriptionFiles.contains(path)) descriptionFiles << path;
-    }
-
-    for (const QString& path : descriptionFiles) {
         QString family;
         QString error;
         const QStringList names = ChipDescription::variantNamesFromFile(path, &family, &error);

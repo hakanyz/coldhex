@@ -51,7 +51,7 @@ OperationStatus::OperationStatus(QStatusBar* statusBar, IProgrammerEngine* engin
     connect(coordinator, &FlashCoordinator::stepChanged, this, [this](const QString& step, int index, int total) {
         if (!m_running) return;
         setText(QString("[%1/%2] %3").arg(index).arg(total).arg(step));
-        // The bar moves at least one step at a time even when probe-rs prints no percentage.
+        // The bar moves at least one step at a time even when the engine reports no percentage.
         if (total > 0) setPercent(((index - 1) * 100) / total);
     });
     connect(coordinator, &FlashCoordinator::totalProgressChanged, this, [this](int percent) {

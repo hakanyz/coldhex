@@ -157,7 +157,7 @@ private slots:
             const ChipDatabase::Entry e = db.chips().at(i);
             const auto chip = db.find(e.name, {});
             QVERIFY2(chip, qPrintable(e.name));
-            QVERIFY2(chip->accessPort == e.accessPort && chip->core == e.core, qPrintable(e.name));
+            QVERIFY2(chip->accessPort == e.accessPort && chip->portAddress == e.portAddress && chip->core == e.core, qPrintable(e.name));
             if (e.accessPort != 0) ++other;
         }
         QVERIFY(other > 0);

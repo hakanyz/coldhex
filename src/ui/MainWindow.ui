@@ -223,7 +223,6 @@
     <addaction name="actionAddChipFile"/>
     <addaction name="actionClearChipFiles"/>
     <addaction name="separator"/>
-    <addaction name="actionNativeEngine"/>
    </widget>
    <widget class="QMenu" name="menuView">
     <property name="title">
@@ -353,27 +352,6 @@
         </item>
         <item row="0" column="1">
          <widget class="QComboBox" name="comboProbe"/>
-        </item>
-        <item row="1" column="0">
-         <widget class="QLabel" name="lblInterface">
-          <property name="text">
-           <string>Interface</string>
-          </property>
-         </widget>
-        </item>
-        <item row="1" column="1">
-         <widget class="QComboBox" name="comboInterface">
-          <item>
-           <property name="text">
-            <string>SWD</string>
-           </property>
-          </item>
-          <item>
-           <property name="text">
-            <string>JTAG</string>
-           </property>
-          </item>
-         </widget>
         </item>
         <item row="2" column="0">
          <widget class="QLabel" name="lblSpeed">
@@ -753,17 +731,6 @@
     <string>Remove Custom Chip Files</string>
    </property>
   </action>
-  <action name="actionNativeEngine">
-   <property name="checkable">
-    <bool>true</bool>
-   </property>
-   <property name="text">
-    <string>Use ColdHex's Own Engine</string>
-   </property>
-   <property name="toolTip">
-    <string>Talk to ST-Link and CMSIS-DAP probes directly instead of through probe-rs. JTAG and some chips still use probe-rs.</string>
-   </property>
-  </action>
   <action name="actionRefreshProbes">
    <property name="text">
     <string>Refresh Probes</string>
@@ -774,7 +741,7 @@
     <string>Wiring Guide...</string>
    </property>
    <property name="toolTip">
-    <string>Which probe signals go where (SWD / JTAG)</string>
+    <string>Which probe signals go where (SWD)</string>
    </property>
   </action>
   <action name="actionSystemCheck">

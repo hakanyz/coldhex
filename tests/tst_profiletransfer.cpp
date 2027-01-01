@@ -10,7 +10,6 @@ Profile sample() {
     Profile p;
     p.manufacturer = "APM32 / Geehy";
     p.chip = "APM32F407VG";
-    p.interfaceName = "SWD";
     p.speedKhz = 4000;
     p.slot1Path = "C:/work/fw/boot.hex";
     p.slot2Path = "C:/work/fw/app.hex";
@@ -100,7 +99,6 @@ private slots:
         const ImportResult r = ProfileTransfer::fromJson(fileWith(QString(), QJsonValue()), QString());
         QVERIFY(r.ok());
         const Profile& p = r.profiles[0].profile;
-        QCOMPARE(p.interfaceName, QString("SWD"));
         QCOMPARE(p.speedKhz, Profile().speedKhz);
         QVERIFY(p.firmware == FirmwareChoice::File2);
         QVERIFY(p.eraseBeforeFlash && p.verifyAfterFlash && p.resetAfterFlash);
@@ -176,10 +174,9 @@ private slots:
         QVERIFY(!ProfileTransfer::fromJson(fileWith(field, value), QString()).ok());
     }
 
-    void acceptsJtagInAnyCapitalisation() {
-        const ImportResult r = ProfileTransfer::fromJson(fileWith("interface", "jtag"), QString());
-        QVERIFY(r.ok());
-        QCOMPARE(r.profiles[0].profile.interfaceName, QString("JTAG"));
+    void onlySwdIsSupported() {
+        QCOMPARE(ProfileTransfer::fromJson(fileWith("interface", "swd"), QString()).profiles.size(), 1);
+        QVERIFY(ProfileTransfer::fromJson(fileWith("interface", "JTAG"), QString()).profiles.isEmpty());
     }
 
     void makesNamesUnique() {

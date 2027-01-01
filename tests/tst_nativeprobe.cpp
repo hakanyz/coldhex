@@ -108,6 +108,15 @@ public:
     bool resetSeen = false;
     uint32_t demcr = 0;
     int restarts = 0;
+    MemoryPort port;
+    std::map<std::pair<int, uint32_t>, uint32_t> others;  // what else was written: (port, address) -> value
+    bool refuseOtherPorts = false;
+    uint32_t stoppedAt = 0;  // by a breakpoint after a restart
+    int mailbox = -1;        // the boot program closes the way to the core at every restart
+    bool closed = false;
+    struct PortWrite { int ap; int address; uint32_t value; };
+    std::vector<PortWrite> portWrites;
+    int pinPulls = 0;
 
     std::string name() const override { return "fake"; }
     std::string firmware() const override { return "1"; }
@@ -120,22 +129,34 @@ public:
     void setReset(bool asserted) override {
         if (pinWired && pinLow && !asserted) restart();
         pinLow = asserted;
+        if (asserted) ++pinPulls;
     }
     uint32_t readDp(uint8_t) override { return 0x2BA01477; }
     void writeDp(uint8_t, uint32_t) override {}
-    uint32_t readAp(uint8_t, uint8_t) override { return 0; }
-    void writeAp(uint8_t, uint8_t, uint32_t) override {}
+    uint32_t readAp(uint8_t ap, uint8_t address) override {
+        if (ap == 0 && address == 0xFC) return 0x24770011;
+        if (ap == 0 && address == 0x00) return closed ? 0 : 1u << 6;
+        return 0;
+    }
+    void writeAp(uint8_t ap, uint8_t address, uint32_t value) override {
+        portWrites.push_back({ap, address, value});
+        if (ap == mailbox && address == 0x04 && value == 7) closed = false;
+    }
     void writeHalfword(uint32_t, uint16_t) override {}
+    void useMemoryPort(const MemoryPort& wanted) override { port = wanted; }
     void readMemory(uint32_t address, uint32_t* words, size_t) override {
+        checkPort();
         if (address == 0xE000ED00) *words = 0x410FC241;
         else if (address == 0xE000EDFC) *words = demcr;
         else if (address == 0xE000EDF0) {
             if (pinWired && pinLow) resetSeen = true;
-            *words = (debugOn ? 1u : 0u) | (halted ? 1u << 17 : 0u) | (resetSeen ? 1u << 25 : 0u);
+            *words = (debugOn ? 1u : 0u) | 1u << 16 | (halted ? 1u << 17 : 0u) | (resetSeen ? 1u << 25 : 0u);
             resetSeen = false;
-        } else *words = 0;
+        } else *words = others[{port.number, address}];
     }
     void writeMemory(uint32_t address, const uint32_t* words, size_t) override {
+        checkPort();
+        others[{port.number, address}] = *words;
         if (address == 0xE000EDFC) demcr = *words;
         if (address == 0xE000EDF0 && (*words >> 16) == 0xA05F) {
             debugOn = (*words & 1) != 0;
@@ -145,10 +166,22 @@ public:
     }
 
 private:
+    void checkPort() const {
+        if (closed) throw ProbeError(ProbeError::Kind::Fault, "closed");
+        if (refuseOtherPorts && port.number != 0) throw ProbeError(ProbeError::Kind::Fault, "no such port");
+    }
     void restart() {
         ++restarts;
         resetSeen = true;
+        closed = mailbox >= 0;
+        if (closed) debugOn = halted = false;
         halted = debugOn && (demcr & 1) != 0;  // the catch needs debugging switched on
+        const uint32_t breakpoint = others[{0, 0xE0002008}];
+        if (!halted && debugOn && others[{0, 0xE0002000}] == 3 && (breakpoint & 1)) {
+            halted = true;
+            const bool version1 = (breakpoint >> 30) != 0;
+            stoppedAt = version1 ? (breakpoint & 0x1FFFFFFC) | ((breakpoint >> 31) ? 2 : 0) : breakpoint & ~1u;
+        }
     }
 };
 
@@ -400,6 +433,258 @@ private slots:
         QVERIFY(report.halted);
         QVERIFY(!report.resetPinWorks);
         QCOMPARE(probe.restarts, 1);
+    }
+
+    void keepsASleepingChipReachable() {
+        const ChipAccess access = ChipAccess::forChip("stm32h743zi", "armv7em", 0);
+        const auto bits = std::make_pair(2, 0xE00E1004u);  // behind port 2, the core is behind port 0
+        FakeChipProbe probe;
+        probe.others[bits] = 1u << 28;
+        {
+            ArmTarget target(probe, access);
+            target.connect(ConnectMode::Normal);
+            QCOMPARE(probe.others[bits], 1u << 28 | 0x60003Fu);
+            QCOMPARE(int(probe.port.number), 0);
+        }
+        QCOMPARE(probe.others[bits], 1u << 28);  // as it was
+
+        FakeChipProbe without;  // it must also work when these accesses are refused
+        without.refuseOtherPorts = true;
+        ArmTarget target(without, access);
+        QVERIFY(target.connect(ConnectMode::UnderReset).halted);
+    }
+
+    void stopsAtTheProgramWhenTheChipHasABootProgram() {
+        const ChipAccess access = ChipAccess::forChip("EFR32MG21A010F1024IM32", "armv8m", 0);
+        const auto at = [](uint32_t address) { return std::make_pair(0, address); };
+        FakeChipProbe probe;
+        probe.others[at(4)] = 0x00001235;        // the program starts at 0x1234
+        probe.others[at(0xE0002000)] = 1u << 28;  // breakpoint unit, version 2
+        ArmTarget target(probe, access);
+        const ConnectReport report = target.connect(ConnectMode::UnderReset);
+        QVERIFY(report.halted);
+        QCOMPARE(probe.stoppedAt, 0x1234u);
+        QCOMPARE(probe.others[at(0xE0002008)], 0u);  // the breakpoint is gone again
+        QVERIFY(!probe.pinLow);
+
+        FakeChipProbe old;  // version 1 counts in words and marks the half
+        old.others[at(4)] = 0x00001237;
+        ArmTarget oldTarget(old, ChipAccess::forChip("EFR32MG12P432F1024GL125", "armv7em", 0));
+        oldTarget.connect(ConnectMode::Normal);
+        oldTarget.resetAndHalt();
+        QCOMPARE(old.stoppedAt, 0x1236u);
+
+        FakeChipProbe empty;  // no program: the usual stop at the vector
+        empty.others[at(4)] = 0xFFFFFFFF;
+        ArmTarget emptyTarget(empty, access);
+        emptyTarget.connect(ConnectMode::Normal);
+        emptyTarget.resetAndHalt();
+        QVERIFY(emptyTarget.isHalted());
+        QCOMPARE(empty.stoppedAt, 0u);
+    }
+
+    void doesTheExtraStepsOfAChip() {
+        const auto at = [](uint32_t address) { return std::make_pair(0, address); };
+        const ChipAccess xmc = ChipAccess::forChip("XMC4500-F144x1024", "armv7em", 0);
+        FakeChipProbe probe;  // the boot program is asked to start from flash, and is waited for
+        probe.others[at(0x0C000004)] = 0x08000201;
+        probe.others[at(0x50004000)] = 0x86A0C0;
+        probe.others[at(0x50004010)] = 0x00000F03;
+        ArmTarget target(probe, xmc);
+        QVERIFY(target.connect(ConnectMode::UnderReset).halted);
+        QCOMPARE(probe.stoppedAt, 0x08000200u);
+        QCOMPARE(probe.others[at(0x50004010)], 0x00000003u);
+        QCOMPARE(probe.others[at(0x50004408)], 1u);
+
+        FakeChipProbe never;  // a boot program that hangs is reported
+        never.others[at(0x0C000004)] = 0x08000201;
+        ArmTarget hanging(never, xmc);
+        hanging.connect(ConnectMode::Normal);
+        QVERIFY_EXCEPTION_THROWN(hanging.resetAndHalt(), ProbeError);
+
+        FakeChipProbe sam;
+        ArmTarget samTarget(sam, ChipAccess::forChip("ATSAMD21G18A", "armv6m", 0));
+        samTarget.connect(ConnectMode::Normal);
+        QCOMPARE(sam.others[at(0x41002100)], 0x200u);  // lets the core go
+    }
+
+    void asksAnNxpBootProgramToOpenTheDoor() {
+        FakeChipProbe probe;
+        probe.mailbox = 2;
+        ArmTarget target(probe, ChipAccess::forChip("LPC55S69JBD100", "armv8m", 0));
+        target.connect(ConnectMode::Normal);
+        QVERIFY(probe.portWrites.empty());  // the door is open: asking would stop the program
+        target.resetAndHalt();
+        QVERIFY(target.isHalted());
+        QCOMPARE(int(probe.portWrites.size()), 2);
+        QCOMPARE(probe.portWrites[0].ap, 2);
+        QCOMPARE(probe.portWrites[0].value, 0x21u);
+        QCOMPARE(probe.portWrites[1].value, 7u);
+
+        FakeChipProbe locked;  // nobody answers
+        locked.mailbox = 9;
+        locked.closed = true;
+        ArmTarget other(locked, ChipAccess::forChip("LPC55S69JBD100", "armv8m", 0));
+        QVERIFY_EXCEPTION_THROWN(other.connect(ConnectMode::Normal), ProbeError);
+    }
+
+    void keepsAnMspm0Awake() {
+        FakeChipProbe probe;
+        {
+            ArmTarget target(probe, ChipAccess::forChip("MSPM0G3507", "armv6m", 0));
+            target.connect(ConnectMode::Normal);
+            QCOMPARE(probe.portWrites.back().ap, 4);
+            QCOMPARE(probe.portWrites.back().value, 0x00180008u);
+            // The chip comes back in its boot program although it has a program of its own.
+            probe.others[std::make_pair(0, 4u)] = 0x00000201;
+            target.reset();
+            QCOMPARE(probe.others[std::make_pair(0, 0x400B0300u)], 4u);
+            QCOMPARE(probe.others[std::make_pair(0, 0x400B0304u)], 0xE4000001u);
+            QVERIFY(!target.isHalted());
+        }
+        QCOMPARE(probe.portWrites.back().value, 0x00080000u);  // may sleep again
+    }
+
+    void leavesTheResetPinOfNordicChipsAlone() {
+        FakeChipProbe probe;
+        ArmTarget target(probe, ChipAccess::forChip("nRF52840_xxAA", "armv7em", 0));
+        QVERIFY(target.connect(ConnectMode::UnderReset).halted);
+        QCOMPARE(probe.pinPulls, 0);
+        QCOMPARE(probe.restarts, 1);
+    }
+
+    void knowsTheWayToAChip() {
+        QVERIFY(ChipAccess::forChip("STM32F407VG", "armv7em", 0).keepAwake.empty());
+        const ChipAccess h5 = ChipAccess::forChip("STM32H563ZI", "armv8m", 1);
+        QCOMPARE(int(h5.port.number), 1);
+        QVERIFY(h5.port.trustZone);
+        QCOMPARE(int(h5.keepAwake.at(0).port), 1);
+        QCOMPARE(int(ChipAccess::forChip("STM32H7S3L8", "armv7em", 1).keepAwake.at(0).port), 1);  // has no port 2
+    }
+
+    void stLinkUsesTheChosenPort() {
+        std::vector<int> opened, used;
+        StLinkProbe probe(std::make_unique<ScriptedPipe>([&](const Bytes& c) -> Bytes {
+            if (c[0] == 0xF1) return {0x29, 0x40, 0x83, 0x04, 0x48, 0x37};
+            if (c[0] == 0xF5) return {1, 0};
+            if (c[0] == 0xF2 && c[1] == 0x4B) { opened.push_back(c[2]); return {0x80, 0}; }
+            if (c[0] == 0xF2 && c[1] == 0x07) { used.push_back(c[8]); return Bytes(4, 0); }
+            if (c[0] == 0xF2 && c[1] == 0x08) { used.push_back(c[8]); return {}; }
+            if (c[0] == 0xF2 && c[1] == 0x3E) return Bytes(12, 0x80);
+            return {};
+        }));
+        probe.readWord(0x20000000);
+        probe.useMemoryPort({2, false});
+        probe.readWord(0x20000000);
+        probe.writeWord(0x20000000, 1);
+        QCOMPARE(opened, (std::vector<int>{0, 2}));
+        QCOMPARE(used, (std::vector<int>{0, 2, 2}));
+    }
+
+    void cmsisDapUsesTheChosenPort_data() {
+        QTest::addColumn<bool>("secureAllowed");
+        QTest::newRow("secure") << true;
+        QTest::newRow("not secure") << false;
+    }
+
+    void cmsisDapUsesTheChosenPort() {
+        QFETCH(bool, secureAllowed);
+        uint32_t select = 0;
+        std::map<uint32_t, uint32_t> csw;  // port -> value
+        CmsisDapProbe probe(std::make_unique<ScriptedPipe>([&](const Bytes& c) -> Bytes {
+            if (c[0] == 0x00) return {0, 0};
+            if (c[0] != 0x05) return {c[0], 0};
+            Bytes answer{5, c[2], 1};
+            size_t at = 3;
+            for (int i = 0; i < c[2]; ++i) {
+                const uint8_t request = c[at++];
+                if (request & 0x02) {
+                    const uint32_t value = request == 0x03 && secureAllowed ? 1u << 23 : 0;  // CSW
+                    for (int b = 0; b < 4; ++b) answer.push_back(uint8_t(value >> (8 * b)));
+                    continue;
+                }
+                const uint32_t value = c[at] | c[at + 1] << 8 | c[at + 2] << 16 | uint32_t(c[at + 3]) << 24;
+                if (request == 0x08) select = value;              // DP SELECT
+                if (request == 0x01) csw[select >> 24] = value;  // AP CSW
+                at += 4;
+            }
+            return answer;
+        }), "fake");
+        probe.readWord(0x20000000);
+        QCOMPARE(csw.at(0), 0x23000012u);  // a chip without TrustZone is not asked
+        probe.useMemoryPort({1, true});
+        probe.readWord(0x20000000);
+        QCOMPARE(csw.at(1), secureAllowed ? 0x23000012u : 0x63000012u);
+        QCOMPARE(select >> 24, 1u);
+        probe.writeHalfword(0x20000000, 7);
+        QCOMPARE(csw.at(1), secureAllowed ? 0x23000001u : 0x63000001u);
+        probe.readWord(0x20000000);  // and back to words
+        QCOMPARE(csw.at(1), secureAllowed ? 0x23000012u : 0x63000012u);
+    }
+
+    void cmsisDapWakesAndCallsAChip() {
+        // Collects the bits that are sent, and answers only after the wake-up code.
+        std::vector<Bytes> sent;
+        std::vector<uint32_t> selects;
+        bool awake = false;
+        CmsisDapProbe probe(std::make_unique<ScriptedPipe>([&](const Bytes& c) -> Bytes {
+            if (c[0] == 0x00) return {0, 0};
+            if (c[0] == 0x02) return {2, 1};
+            if (c[0] == 0x12) {
+                sent.emplace_back(c.begin() + 1, c.end());
+                if (c[1] == 12 && c[2] == 0xA0 && c[3] == 0x01) awake = true;
+                return {0x12, 0};
+            }
+            if (c[0] != 0x05) return {c[0], 0};
+            if (!awake) return {5, 0, 7};  // nobody there
+            Bytes answer{5, c[2], 1};
+            size_t at = 3;
+            for (int i = 0; i < c[2]; ++i) {
+                const uint8_t request = c[at++];
+                if (request & 0x02) {
+                    answer.insert(answer.end(), {0, 0, 0, 0xF0});  // powered up
+                    continue;
+                }
+                if (request == 0x08) selects.push_back(c[at] | c[at + 1] << 8 | c[at + 2] << 16 | uint32_t(c[at + 3]) << 24);
+                at += 4;
+            }
+            return answer;
+        }), "fake");
+        probe.attach();
+        QVERIFY(awake);
+        const auto called = [&]() { return std::count_if(sent.begin(), sent.end(), [](const Bytes& b) { return b[0] == 8 && b[1] == 0x99; }); };
+        QCOMPARE(int(called()), 0);  // a chip of its own is not called by number
+
+        probe.useMemoryPort({0, true, 0xF0002000});  // the newer debug port has addresses
+        selects.clear();
+        probe.readWord(0x20000000);
+        QCOMPARE(selects, (std::vector<uint32_t>{0xF0002D00}));
+
+        sent.clear();
+        probe.useTarget(0x01002927);
+        probe.attach();
+        QCOMPARE(int(called()), 1);
+        const auto request = std::find_if(sent.begin(), sent.end(), [](const Bytes& b) { return b[0] == 8 && b[1] == 0x99; });
+        QCOMPARE(int((request + 1)->at(0)), 5);                                  // time for the missing answer
+        QVERIFY(*(request + 2) == (Bytes{32, 0x27, 0x29, 0x00, 0x01}));
+        QVERIFY(*(request + 3) == (Bytes{1, 0}));                                // 8 ones: even
+    }
+
+    void anStLinkSaysWhatItCannotReach() {
+        StLinkProbe probe(stLink([](const Bytes&) -> Bytes { return {}; }));
+        QVERIFY_EXCEPTION_THROWN(probe.useMemoryPort({0, true, 0xF0002000}), ProbeError);
+        QVERIFY_EXCEPTION_THROWN(probe.useTarget(0x01002927), ProbeError);
+        probe.useTarget(0);
+    }
+
+    void restartsThroughAnotherPort() {
+        FakeChipProbe probe;
+        ArmTarget target(probe, ChipAccess::forChip("PSC3M3EDABQ1", "armv8m", 0, 0xF0002000));
+        target.connect(ConnectMode::Normal);
+        target.resetAndHalt();
+        QVERIFY(target.isHalted());
+        QCOMPARE(probe.others[std::make_pair(0, 0x52200410u)], 1u);
+        QCOMPARE(probe.port.address, 0xF0002000u);  // and back at the core
     }
 
     void failedConnectReleasesTheResetPin() {

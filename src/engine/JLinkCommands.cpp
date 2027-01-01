@@ -26,7 +26,7 @@ bool isJLinkProbe(const QString& selector) {
 QString serialOf(const QString& selector) {
     const QStringList parts = selector.split(':');
     if (parts.size() < 3) return {};
-    // probe-rs shows the serial number with leading zeros (004294967295); the Commander wants
+    // The probe list shows the serial number with leading zeros (004294967295); the Commander wants
     // the plain number.
     QString serial = parts.at(2).trimmed();
     while (serial.size() > 1 && serial.startsWith('0')) serial.remove(0, 1);
@@ -37,7 +37,7 @@ QString serialOf(const QString& selector) {
 QStringList arguments(const TargetSettings& target, const QString& scriptFile) {
     QStringList args = {"-NoGui", "1",
                         "-device", target.chipName,
-                        "-if", target.protocol == DebugProtocol::Jtag ? "JTAG" : "SWD"};
+                        "-if", "SWD"};
     if (target.speedKhz > 0) args << "-speed" << QString::number(target.speedKhz);
     const QString serial = serialOf(target.probeId);
     if (!serial.isEmpty()) args << "-SelectEmuBySN" << serial;
@@ -173,8 +173,7 @@ QString advice(const QString& output) {
 
     if (has("Unknown device") || (has("Device \"") && has("not found")) || has("is unknown")) {
         return "The J-Link software does not know this chip.\n"
-               "- Pick a chip that is in SEGGER's device list (STM32 devices are).\n"
-               "- Or use WinUSB (Zadig) for this probe so that probe-rs, which knows more chips, can be used.";
+               "- Pick a chip that is in SEGGER's device list (STM32 devices are).";
     }
     if (has("RAMCode failed") || has("Failed to download RAMCode") || has("Failed to prepare for programming")) {
         return "Writing to the chip's RAM failed, so the connection is not reliable at this speed.\n"
@@ -191,7 +190,7 @@ QString advice(const QString& output) {
         return "The probe works, but the target does not answer.\n"
                "- GND of the probe and the board must be connected, and the board needs power (VTref).\n"
                "- SWDIO and SWCLK must go to the matching pins.\n"
-               "- Lower the speed, and check the chip choice and the selected interface (SWD or JTAG).";
+               "- Lower the speed, and check the chip choice.";
     }
     return {};
 }

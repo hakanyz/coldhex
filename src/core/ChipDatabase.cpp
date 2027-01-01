@@ -171,6 +171,7 @@ std::optional<DatabaseChip> DatabaseChip::fromYaml(const QString& yaml, const QS
     const QString coreName = core["name"].text;
     const YamlNode& port = core["core_access_options"]["ap"];
     chip.accessPort = port.tag == "v1" ? int(port.number()) : -1;
+    if (port.tag == "v2") chip.portAddress = quint32(port.number());
 
     for (const YamlNode& r : (*variant)["memory_map"].list) {
         if (r.tag != "Nvm" && r.tag != "Ram") continue;
@@ -228,15 +229,17 @@ QList<ChipDatabase::Outline> ChipDatabase::outlineOf(const QString& yaml, QStrin
         }
         if (text.startsWith(QLatin1String("- name:"))) {
             if (variantIndent < 0) variantIndent = indent;
-            if (indent == variantIndent) outlines.append({plain(text.mid(7)), {}, {}, -1});
+            if (indent == variantIndent) outlines.append({plain(text.mid(7)), {}, {}, -1, 0});
         } else if (text == QLatin1String("package_variants:")) {
             packageIndent = indent;
         } else if (text.startsWith(QLatin1String("type:")) && !outlines.isEmpty() && outlines.last().core.isEmpty()) {
             outlines.last().core = plain(text.mid(5));
-        } else if (text.startsWith(QLatin1String("ap: !v1 ")) && !outlines.isEmpty() && outlines.last().accessPort < 0) {
+        } else if (text.startsWith(QLatin1String("ap: !v")) && !outlines.isEmpty() && outlines.last().accessPort < 0
+                   && outlines.last().portAddress == 0) {
             bool ok = false;
-            const int port = plain(text.mid(8)).toInt(&ok, 0);
-            if (ok) outlines.last().accessPort = port;
+            const uint port = plain(text.mid(8)).toUInt(&ok, 0);
+            if (ok && text.at(6) == u'1') outlines.last().accessPort = int(port);
+            else if (ok) outlines.last().portAddress = port;
         }
     }
     return outlines;
@@ -262,7 +265,7 @@ void ChipDatabase::buildIndex() {
                     const QString key = name.toLower();
                     if (!m_files.contains(key)) m_files.insert(key, file.fileName());
                 }
-                if (isCortexM(o.core)) m_chips.append({family, o.name, o.core, o.accessPort});
+                if (isCortexM(o.core)) m_chips.append({family, o.name, o.core, o.accessPort, o.portAddress});
             }
         }
     }

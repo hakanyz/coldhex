@@ -1,7 +1,5 @@
 #include "ProbeInspector.h"
 #include "JLinkCommands.h"
-#include <QJsonDocument>
-#include <QJsonObject>
 #include <QRegularExpression>
 #include <QTimer>
 
@@ -36,18 +34,6 @@ bool parseJLinkBanner(const QString& output, ProbeDetails* details) {
     return true;
 }
 
-bool parseHelperInfo(const QString& output, ProbeDetails* details) {
-    for (const QString& line : output.split('\n')) {
-        const QJsonObject o = QJsonDocument::fromJson(line.trimmed().toUtf8()).object();
-        if (o.value("event").toString() != "probe") continue;
-        details->name = o.value("name").toString();
-        const QJsonValue v = o.value("voltage");  // null when the probe cannot measure it
-        details->voltage = v.isDouble() ? v.toDouble() : -1;
-        return true;
-    }
-    return false;
-}
-
 QString describe(const ProbeDetails& d) {
     QStringList parts{d.name.isEmpty() ? QString("unknown probe") : d.name};
     if (!d.hardware.isEmpty()) parts << "hardware " + d.hardware;
@@ -70,8 +56,8 @@ ProbeInspector::ProbeInspector(QObject* parent) : QObject(parent), m_timeout(new
     connect(m_timeout, &QTimer::timeout, this, &ProbeInspector::onTimeout);
 }
 
-void ProbeInspector::inspect(const QString& selector, const QString& commanderPath, const QString& helperPath) {
-    m_queue.append({selector, commanderPath, helperPath});
+void ProbeInspector::inspect(const QString& selector, const QString& commanderPath) {
+    m_queue.append({selector, commanderPath});
     if (!m_busy) startNext();
 }
 
@@ -80,35 +66,26 @@ void ProbeInspector::startNext() {
     m_current = m_queue.takeFirst();
     m_busy = true;
     m_done = false;
-    m_isJLink = JLinkCommands::isJLinkProbe(m_current.selector) && !m_current.commander.isEmpty();
 
-    const QString program = m_isJLink ? m_current.commander : m_current.helper;
-    if (program.isEmpty()) {
+    if (m_current.commander.isEmpty()) {
         // complete() would start the next job from inside this call: let the caller finish first.
-        QTimer::singleShot(0, this, [this]() { complete(false, "the program that can ask this probe is not installed"); });
+        QTimer::singleShot(0, this, [this]() { complete(false, "SEGGER's J-Link software is not installed (segger.com)"); });
         m_process = nullptr;
         return;
     }
 
-    QStringList args;
-    if (m_isJLink) {
-        args << "-NoGui" << "1";
-        const QString serial = JLinkCommands::serialOf(m_current.selector);
-        if (!serial.isEmpty()) args << "-SelectEmuBySN" << serial;
-    } else {
-        args << "info" << "--probe" << m_current.selector;
-    }
+    QStringList args{"-NoGui", "1"};
+    const QString serial = JLinkCommands::serialOf(m_current.selector);
+    if (!serial.isEmpty()) args << "-SelectEmuBySN" << serial;
 
     m_process = new QProcess(this);
     m_process->setProcessChannelMode(QProcess::MergedChannels);
     connect(m_process, &QProcess::finished, this, &ProbeInspector::onProcessFinished);
     connect(m_process, &QProcess::errorOccurred, this, &ProbeInspector::onProcessError);
-    m_process->start(program, args);
-    if (m_isJLink) {
-        // Without a device the Commander stays at its prompt: ask it to leave.
-        m_process->write("exit\n");
-        m_process->closeWriteChannel();
-    }
+    m_process->start(m_current.commander, args);
+    // Without a device the Commander stays at its prompt: ask it to leave.
+    m_process->write("exit\n");
+    m_process->closeWriteChannel();
     m_timeout->start(15000);
 }
 
@@ -116,21 +93,13 @@ void ProbeInspector::onProcessFinished(int exitCode, QProcess::ExitStatus status
     if (m_done) return;
     const QString output = QString::fromLocal8Bit(m_process->readAll());
     ProbeDetails details;
-    const bool parsed = m_isJLink ? ProbeInspect::parseJLinkBanner(output, &details)
-                                  : ProbeInspect::parseHelperInfo(output, &details);
-    if (parsed) {
+    if (ProbeInspect::parseJLinkBanner(output, &details)) {
         m_details = details;
         complete(true, QString());
         return;
     }
 
-    // The helper puts its reason in the "result" line; for the Commander the last line will do.
-    QString reason;
-    for (const QString& line : output.split('\n')) {
-        const QJsonObject o = QJsonDocument::fromJson(line.trimmed().toUtf8()).object();
-        if (!o.value("error").toString().isEmpty()) reason = o.value("error").toString();
-    }
-    if (reason.isEmpty()) reason = output.trimmed().section('\n', -1).trimmed();
+    QString reason = output.trimmed().section('\n', -1).trimmed();
     if (reason.isEmpty()) reason = QString("no answer (exit code %1%2)").arg(exitCode).arg(status == QProcess::CrashExit ? ", crashed" : "");
     complete(false, reason);
 }

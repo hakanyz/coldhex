@@ -17,7 +17,6 @@ enum class FirmwareChoice {
 struct Profile {
     QString manufacturer;
     QString chip;
-    QString interfaceName;
     int speedKhz = 1000;
 
     QString slot1Path;
@@ -32,7 +31,7 @@ struct Profile {
     bool connectUnderReset = false;
 
     bool operator==(const Profile& o) const {
-        return manufacturer == o.manufacturer && chip == o.chip && interfaceName == o.interfaceName
+        return manufacturer == o.manufacturer && chip == o.chip
             && speedKhz == o.speedKhz && slot1Path == o.slot1Path && slot2Path == o.slot2Path
             && slot1Address == o.slot1Address && slot2Address == o.slot2Address
             && firmware == o.firmware && eraseBeforeFlash == o.eraseBeforeFlash

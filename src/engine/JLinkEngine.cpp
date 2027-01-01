@@ -57,7 +57,6 @@ JLinkEngine::~JLinkEngine() {
 void JLinkEngine::configureTarget(const TargetSettings& settings) {
     const bool targetChanged = settings.chipName != m_target.chipName
                                || settings.probeId != m_target.probeId
-                               || settings.protocol != m_target.protocol
                                || settings.connectUnderReset != m_target.connectUnderReset;
     m_target = settings;
 
@@ -186,8 +185,7 @@ void JLinkEngine::eraseTarget(bool) {
 void JLinkEngine::unlockTarget() {
     if (isBusy()) return;
 
-    // The unlock recipes run through the probe-rs helper. SEGGER's Commander is not wired to
-    // them yet; until then a J-Link needs the WinUSB driver (Zadig) to use the probe-rs engine.
+    // The unlock recipes of ColdHex need direct access to the chip, which the Commander does not give.
     emit logMessage("Unlock is not available through the SEGGER J-Link engine yet.", EngineLogLevel::Error);
     QTimer::singleShot(0, this, [this]() { emit operationFinished(false, "Unlock not supported by this engine."); });
 }

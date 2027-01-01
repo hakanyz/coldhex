@@ -15,7 +15,6 @@
 #include "engine/SystemCheck.h"
 #include <functional>
 #include "core/FileWatcher.h"
-#include "engine/ProbeRsEngine.h"
 #include "engine/JLinkEngine.h"
 #include "engine/NativeEngine.h"
 #include "engine/RoutingEngine.h"
@@ -84,7 +83,6 @@ private slots:
     void askCapabilities();
     void startUnlock();
     void onEngineDisconnected();
-    void onNativeEngineToggled(bool enabled);
     void onProbesListed(const QStringList& selectors);
     void onProbeInspected(const QString& selector, const ProbeDetails& details, bool ok, const QString& error);
     void onSequenceStarted();
@@ -141,12 +139,10 @@ private:
     bool buildSlot(int slotIndex, FirmwareSlot& slot, AddressRange& range);
     bool prepareEngine();
     bool prepareFirmwareRun(TargetConfig& cfg, FirmwareSlot& s1, FirmwareSlot& s2);
-    QString currentProbeRsPath() const;
 
     Ui::MainWindow *ui;
-    ProbeRsEngine *m_probeRsEngine;
+    NativeEngine *m_ownEngine;  // also the source of the chip data
     JLinkEngine *m_jlinkEngine;  // null when SEGGER's J-Link software is not installed
-    NativeEngine *m_nativeEngine;  // also the source of the chip data
     RoutingEngine *m_engine;  // routes to one of them
     FlashCoordinator *m_coordinator;
     HexMemoryModel *m_memoryModel;

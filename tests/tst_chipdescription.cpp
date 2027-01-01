@@ -4,7 +4,7 @@
 
 namespace {
 
-// Same layout target-gen produces (see probe-rs/targets/*.yaml): variants list first,
+// Same layout target-gen produces (see resources/targets/*.yaml): variants list first,
 // then a top-level flash_algorithms list whose entries also start with "- name:".
 const char* kSampleYaml =
     "name: APM32F1 Series\n"

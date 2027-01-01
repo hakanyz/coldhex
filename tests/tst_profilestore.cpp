@@ -22,7 +22,6 @@ private slots:
         Profile in;
         in.manufacturer = "APM32";
         in.chip = "APM32F103CB";
-        in.interfaceName = "SWD";
         in.speedKhz = 2000;
         in.slot1Path = "C:/fw/boot.hex";
         in.slot2Path = "C:/fw/app.bin";
@@ -39,7 +38,6 @@ private slots:
         QVERIFY(ProfileStore::load(s, "APM32 board", out));
         QCOMPARE(out.manufacturer, in.manufacturer);
         QCOMPARE(out.chip, in.chip);
-        QCOMPARE(out.interfaceName, in.interfaceName);
         QCOMPARE(out.speedKhz, in.speedKhz);
         QCOMPARE(out.slot1Path, in.slot1Path);
         QCOMPARE(out.slot2Path, in.slot2Path);

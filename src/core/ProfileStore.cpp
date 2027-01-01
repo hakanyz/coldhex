@@ -43,7 +43,6 @@ bool ProfileStore::load(QSettings& settings, const QString& name, Profile& out) 
     Profile p;
     p.manufacturer = settings.value(keyFor(name, "manufacturer")).toString();
     p.chip = settings.value(keyFor(name, "chip")).toString();
-    p.interfaceName = settings.value(keyFor(name, "interface")).toString();
     p.speedKhz = settings.value(keyFor(name, "speedKhz"), p.speedKhz).toInt();
     p.slot1Path = settings.value(keyFor(name, "slot1Path")).toString();
     p.slot2Path = settings.value(keyFor(name, "slot2Path")).toString();
@@ -61,7 +60,6 @@ bool ProfileStore::load(QSettings& settings, const QString& name, Profile& out) 
 void ProfileStore::save(QSettings& settings, const QString& name, const Profile& p) {
     settings.setValue(keyFor(name, "manufacturer"), p.manufacturer);
     settings.setValue(keyFor(name, "chip"), p.chip);
-    settings.setValue(keyFor(name, "interface"), p.interfaceName);
     settings.setValue(keyFor(name, "speedKhz"), p.speedKhz);
     settings.setValue(keyFor(name, "slot1Path"), p.slot1Path);
     settings.setValue(keyFor(name, "slot2Path"), p.slot2Path);

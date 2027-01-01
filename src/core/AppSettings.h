@@ -14,7 +14,6 @@ struct UiSettings {
     QString manufacturer;
     QString chip;
     QString probe;
-    QString interfaceName;
     int speedKhz = 1000;
 
     QString slot1Path;
@@ -27,7 +26,6 @@ struct UiSettings {
     bool verifyAfterFlash = true;
     bool resetAfterFlash = true;
     bool connectUnderReset = false;
-    bool useNativeEngine = true;
 
     QByteArray geometry;
     QByteArray windowState;
