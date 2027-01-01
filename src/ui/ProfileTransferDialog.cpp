@@ -85,7 +85,7 @@ bool ProfileTransferDialog::askImport(QWidget* parent, const QList<NamedProfile>
         for (const QString& e : existing) exists = exists || e.compare(n.name, Qt::CaseInsensitive) == 0;
         anyExists = anyExists || exists;
         texts << QString("%1   (%2)%3").arg(n.name, n.profile.chip, exists ? "   - already exists" : QString());
-        tips << QString("%1, %2, %3 kHz").arg(n.profile.manufacturer, n.profile.interfaceName).arg(n.profile.speedKhz);
+        tips << QString("%1, %2 kHz").arg(n.profile.manufacturer).arg(n.profile.speedKhz);
     }
     QListWidget* list = makeCheckList(&dialog, texts, tips);
     layout->addWidget(list);

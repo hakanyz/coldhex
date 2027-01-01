@@ -10,8 +10,8 @@ class QTimer;
 
 // Drives SEGGER's J-Link Commander (see JLinkCommands.h). Every command is one run of the
 // Commander with a small script. This engine exists so that a J-Link can keep SEGGER's USB
-// driver (Keil needs it) instead of being switched to WinUSB for probe-rs.
-// The chip data (memory map) and the probe and chip lists come from another engine, probe-rs.
+// driver, which Keil needs too.
+// The chip data (memory map) and the probe and chip lists come from ColdHex's own engine.
 class JLinkEngine : public IProgrammerEngine {
     Q_OBJECT
 
@@ -41,7 +41,7 @@ public:
     // Where memory maps come from from now on.
     void setChipData(IProgrammerEngine* chipData) { m_chipData = chipData; }
 
-    // The chip and probe lists come from probe-rs.
+    // The chip and probe lists come from ColdHex's own engine.
     void requestChipList() override {}
     void requestProbeList() override {}
 

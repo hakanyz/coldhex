@@ -28,7 +28,7 @@ Artery AT32, NXP, Nordic, TI and more – in one window.
 
 - More than 4,000 chips, searchable by any part of the name
 - Profiles keep the chip, connection, options and files of a board; they can be exported and imported
-- SWD and JTAG, adjustable speed, *connect under reset*, and an automatic retry at a lower speed
+- SWD with adjustable speed, *connect under reset*, and an automatic retry at a lower speed
 
 **When something goes wrong**
 
@@ -82,9 +82,7 @@ update itself (Linux asks for your password); the others show a link to the rele
 With SEGGER's software installed, ColdHex drives SEGGER's own J-Link Commander. The probe keeps its
 driver, so Keil and other tools keep working. *Connect under reset*, Lock and Unlock are not available this way.
 
-Without SEGGER's software, ColdHex reaches a J-Link through probe-rs. On Windows this needs the WinUSB
-driver, installed for example with [Zadig](https://zadig.akeo.ie); SEGGER's own tools then no longer find
-the probe.
+Without SEGGER's software a J-Link cannot be used.
 
 Older J-Links and long wires can be unreliable above a few hundred kHz. If writing fails with
 "Verification of RAMCode failed", or data comes back shifted, set the speed to 100 kHz.
@@ -102,25 +100,24 @@ Older J-Links and long wires can be unreliable above a few hundred kHz. If writi
 
 Save the settings under **Profiles** to come back to the board with one click.
 
-## Engines
+## How it works
 
-ColdHex talks to a probe through one of three engines and picks the right one by itself:
+ColdHex talks to ST-Link and CMSIS-DAP probes itself, in plain C++, and runs the flash algorithms of the chip
+makers on the chip. No other program is needed. J-Links are driven through SEGGER's J-Link Commander.
 
-| Engine | Used for |
-|---|---|
-| ColdHex's own engine | ST-Link and CMSIS-DAP, for chips with a Cortex-M0, M0+, M3, M4 or M7 |
-| [probe-rs](https://probe.rs) | JTAG, and chips that need special steps to connect, such as STM32H7, STM32H5, nRF and RP2040; included in the packages |
-| SEGGER J-Link Commander | J-Link, when SEGGER's software is installed |
+### Supported chips
 
-The own engine is written in plain C++ and is meant to replace probe-rs step by step. It runs the flash
-algorithms of the chip makers and needs no other program. On real hardware it has been tried with Cortex-M4 chips:
-STM32F407, APM32F407 and GD32F470. If something does not work with your chip, switch it off under
-**Tools > Use ColdHex's Own Engine**; ColdHex then uses probe-rs for everything, and a report in the issue tracker helps.
+Chips with a Cortex-M0, M0+, M3, M4, M7, M23 or M33 core. On real hardware the project has tried the ones under
+[Tested hardware](#tested-hardware); the others follow the documentation and data of the chip makers.
+
+- **SWD only.** JTAG is not supported, so chips that offer nothing else are not either, such as TI's CC13xx and CC26xx.
+- RP2040, RP2350, Infineon PSOC Control C3 and PSOC Edge need a CMSIS-DAP probe; an ST-Link cannot reach them.
+- Not supported: STM32N6, NXP S32K3, TI CC23xx and CC27xx.
 
 ### Adding a chip
 
 A chip that is not in the list can be added with a description file. Create it from the maker's CMSIS-Pack
-with `target-gen` from the [probe-rs tools](https://github.com/probe-rs/probe-rs):
+with `target-gen`, a tool of the [probe-rs project](https://github.com/probe-rs/probe-rs), whose file format ColdHex reads:
 
 ```
 target-gen pack <vendor>.pack <output-folder>
@@ -139,24 +136,11 @@ cmake --build build
 ctest --test-dir build --output-on-failure
 ```
 
-At run time ColdHex looks for the `probe-rs` program next to itself and on the `PATH`; see its
-[installation guide](https://probe.rs/docs/getting-started/installation/).
-
-<details>
-<summary>Optional: the coldhex-flash helper</summary>
-
-With the probe-rs engine, a small helper written in Rust (`tools/coldhex-flash`) provides the progress in
-percent and Lock and Unlock. CMake builds it when it finds `cargo`; `-DCOLDHEX_BUILD_FLASH_HELPER=OFF` leaves
-it out. On Windows with MinGW, use the `stable-x86_64-pc-windows-gnu` toolchain and put the MinGW `bin`
-folder on the `PATH`.
-
-</details>
-
 <details>
 <summary>Creating packages and releases</summary>
 
 ```
-cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DCOLDHEX_PROBE_RS_DIR=<folder with probe-rs>
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
 cmake --build build
 cd build && cpack
 ```
@@ -176,12 +160,11 @@ src/
 ├── app/        Entry point
 ├── ui/         Windows and dialogs (Qt Widgets)
 ├── core/       Flash sequence, firmware files, chip data, settings
-├── engine/     The engines and what they share
-└── native/     Probe drivers and flash programming of ColdHex's own engine (no Qt)
+├── engine/     The engine, the J-Link connection and what they share
+└── native/     Probe drivers, connection and flash programming in plain C++ (no Qt)
 tests/          Automated tests, and hardware_* programs that need a board
 resources/      Icons, style sheet, chip data
 packaging/      Installer, Linux package files, third-party notices
-tools/          The coldhex-flash helper
 ```
 
 ## Contributing
@@ -192,5 +175,5 @@ versions only. Please make sure `ctest` passes, and describe what you changed an
 ## License
 
 ColdHex is licensed under the [GNU Lesser General Public License v3.0](LICENSE), which refers to the
-[GPL](COPYING). Qt, probe-rs, the chip data and other third-party components are listed in
+[GPL](COPYING). Qt, the chip data and other third-party components are listed in
 [THIRD_PARTY_NOTICES.md](packaging/THIRD_PARTY_NOTICES.md).

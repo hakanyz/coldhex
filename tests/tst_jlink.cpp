@@ -52,10 +52,8 @@ private slots:
     void commandLineNamesTheProbeByItsSerialNumber() {
         TargetSettings t;
         t.chipName = "X";
-        t.protocol = DebugProtocol::Jtag;
         t.probeId = "1366:0101:000123456789";
         const QStringList args = arguments(t, "s.jlink");
-        QVERIFY(args.contains("JTAG"));
         const int at = args.indexOf("-SelectEmuBySN");
         QVERIFY(at >= 0);
         QCOMPARE(args.at(at + 1), QString("123456789"));

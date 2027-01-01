@@ -1,10 +1,12 @@
 #pragma once
 
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <optional>
 #include <stdexcept>
 #include <string>
+#include <thread>
 #include <vector>
 
 // ColdHex's own probe drivers, written in plain C++17 (no Qt, no third-party library).
@@ -41,6 +43,17 @@ private:
     Kind m_kind;
 };
 
+// The way into the memory of a chip: one of the access ports of its debug port.
+struct MemoryPort {
+    uint8_t number = 0;
+    bool trustZone = false;  // an ARMv8-M core, where every access is either secure or not
+    uint32_t address = 0;    // chips with the newer debug port (ADIv6) have addresses instead of numbers
+
+    bool operator==(const MemoryPort& other) const {
+        return number == other.number && trustZone == other.trustZone && address == other.address;
+    }
+};
+
 // One debug probe that is open. Register addresses are the byte offsets of the ARM Debug
 // Interface specification (DP: 0x0, 0x4, 0x8, 0xC; AP: 0x00 to 0xFC).
 class DebugProbe {
@@ -60,6 +73,14 @@ public:
     virtual void attach() = 0;
     virtual void detach() = 0;
 
+    // For chips that share one SWD wire: the number attach() has to call. 0 = a chip of its own.
+    virtual void useTarget(uint32_t targetSelect) {
+        if (targetSelect != 0) throw ProbeError(ProbeError::Kind::Unsupported, "this chip needs a CMSIS-DAP probe; this probe cannot address it");
+    }
+    // Resets the chip while SWDIO and SWCLK are high, where the probe can do that; otherwise only
+    // the reset pin is used.
+    virtual void resetWithLinesHigh();
+
     // Drives the reset pin (nRST): true holds the chip in reset. Works before attach() too.
     virtual void setReset(bool asserted) = 0;
 
@@ -68,7 +89,10 @@ public:
     virtual uint32_t readAp(uint8_t ap, uint8_t address) = 0;
     virtual void writeAp(uint8_t ap, uint8_t address, uint32_t value) = 0;
 
-    // Memory of the chip in 32-bit words, through access port 0. Addresses are multiples of 4.
+    // The port for all memory accesses that follow. Without it, port 0 is used.
+    virtual void useMemoryPort(const MemoryPort&) {}
+
+    // Memory of the chip in 32-bit words. Addresses are multiples of 4.
     virtual void readMemory(uint32_t address, uint32_t* words, size_t count) = 0;
     virtual void writeMemory(uint32_t address, const uint32_t* words, size_t count) = 0;
 
@@ -98,5 +122,12 @@ public:
     }
     void writeWord(uint32_t address, uint32_t value) { writeMemory(address, &value, 1); }
 };
+
+inline void DebugProbe::resetWithLinesHigh() {
+    setReset(true);
+    std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    setReset(false);
+    std::this_thread::sleep_for(std::chrono::milliseconds(10));
+}
 
 }  // namespace native

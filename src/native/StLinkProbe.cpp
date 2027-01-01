@@ -240,6 +240,13 @@ void StLinkProbe::writeAp(uint8_t ap, uint8_t address, uint32_t value) {
     writeRegister(ap, address, value);
 }
 
+void StLinkProbe::useMemoryPort(const MemoryPort& port) {
+    if (port.address != 0) {
+        throw ProbeError(ProbeError::Kind::Unsupported, "an ST-Link cannot reach this chip; it needs a CMSIS-DAP probe");
+    }
+    m_memoryPort = port.number;
+}
+
 void StLinkProbe::clearStickyErrors() {
     // Without this every later access fails too; old firmware does not do it by itself.
     try {
@@ -258,12 +265,12 @@ void StLinkProbe::checkMemoryAccess() {
 }
 
 void StLinkProbe::readMemory(uint32_t address, uint32_t* words, size_t count) {
-    openAccessPort(0);
+    openAccessPort(m_memoryPort);
     while (count > 0) {
         const size_t part = std::min<size_t>(count, (kAddressWindow - address % kAddressWindow) / 4);
         const uint32_t size = uint32_t(part * 4);
         const Bytes data = exchange({DEBUG, READ_MEMORY_32, byteOf(address, 0), byteOf(address, 1), byteOf(address, 2),
-                                     byteOf(address, 3), byteOf(size, 0), byteOf(size, 1), 0}, size);
+                                     byteOf(address, 3), byteOf(size, 0), byteOf(size, 1), m_memoryPort}, size);
         checkMemoryAccess();
         for (size_t i = 0; i < part; ++i) words[i] = wordAt(data, 4 * i);
         words += part;
@@ -273,14 +280,14 @@ void StLinkProbe::readMemory(uint32_t address, uint32_t* words, size_t count) {
 }
 
 void StLinkProbe::writeMemory(uint32_t address, const uint32_t* words, size_t count) {
-    openAccessPort(0);
+    openAccessPort(m_memoryPort);
     while (count > 0) {
         const size_t part = std::min<size_t>(count, (kAddressWindow - address % kAddressWindow) / 4);
         const uint32_t size = uint32_t(part * 4);
         Bytes data(size);
         for (size_t i = 0; i < size; ++i) data[i] = byteOf(words[i / 4], int(i % 4));
         exchange({DEBUG, WRITE_MEMORY_32, byteOf(address, 0), byteOf(address, 1), byteOf(address, 2), byteOf(address, 3),
-                  byteOf(size, 0), byteOf(size, 1), 0}, 0);
+                  byteOf(size, 0), byteOf(size, 1), m_memoryPort}, 0);
         m_pipe->write(data.data(), data.size());
         checkMemoryAccess();
         words += part;
@@ -294,8 +301,8 @@ void StLinkProbe::writeHalfword(uint32_t address, uint16_t value) {
         throw ProbeError(ProbeError::Kind::Unsupported,
                          "this needs a newer ST-Link firmware (V2J26 or later); update it with ST's ST-LinkUpgrade");
     }
-    openAccessPort(0);
-    exchange({DEBUG, WRITE_MEMORY_16, byteOf(address, 0), byteOf(address, 1), byteOf(address, 2), byteOf(address, 3), 2, 0, 0}, 0);
+    openAccessPort(m_memoryPort);
+    exchange({DEBUG, WRITE_MEMORY_16, byteOf(address, 0), byteOf(address, 1), byteOf(address, 2), byteOf(address, 3), 2, 0, m_memoryPort}, 0);
     const uint8_t data[2] = {byteOf(value, 0), byteOf(value, 1)};
     m_pipe->write(data, sizeof(data));
     checkMemoryAccess();

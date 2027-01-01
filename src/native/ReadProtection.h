@@ -4,6 +4,7 @@
 
 #include <optional>
 #include <string>
+#include <vector>
 
 namespace native {
 
@@ -16,6 +17,11 @@ class ReadProtection {
 public:
     // Empty when there is no known way for this chip.
     static std::optional<ReadProtection> forChip(const std::string& chipName);
+
+    // True when a locked chip does not even let the debugger reach its core. level() and unlock()
+    // then need nothing but an attached probe.
+    bool worksWithoutCore() const { return m_kind == Kind::Nordic || m_kind == Kind::NordicL || m_kind == Kind::Microchip; }
+    bool canLock() const { return !worksWithoutCore(); }
 
     // 0 = off, 1, or 2 (permanent).
     int level(DebugProbe& probe) const;
@@ -34,7 +40,10 @@ private:
         OptionControl,   // a byte in FLASH_OPTCR (STM32F2/F4/F7 and clones)
         OptionRegister,  // the low byte of FLASH_OPTR (STM32L4, L5, G0, G4, C0, WB, WL, PY32F0)
         OptionStart,     // a byte in FLASH_OPTSR (STM32H7)
-        Eeprom           // a word in the option bytes of STM32L0 and L1
+        Eeprom,          // a word in the option bytes of STM32L0 and L1
+        Nordic,          // the control access port of nRF52, nRF53 and nRF91
+        NordicL,         // that of nRF54L
+        Microchip        // the device service unit of SAM D, SAM E and PIC32CX
     };
 
     bool changeOptionBytes(DebugProbe& probe, bool wantLock) const;
@@ -43,6 +52,9 @@ private:
     bool changeOptionStart(DebugProbe& probe, bool wantLock) const;
     bool changeEeprom(DebugProbe& probe, bool wantLock) const;
     bool change(DebugProbe& probe, bool wantLock) const;
+    void eraseNordic(DebugProbe& probe) const;
+    void eraseNordicL(DebugProbe& probe) const;
+    void eraseMicrochip(DebugProbe& probe) const;
 
     Kind m_kind = Kind::OptionControl;
     uint32_t m_base = 0;  // of the flash controller
@@ -55,6 +67,8 @@ private:
     bool m_showsLevel2 = false;    // the status register tells level 2 apart
 
     bool m_trustZone = false;      // for OptionRegister: the layout of STM32L5
+    std::vector<uint8_t> m_controlPorts;  // for Nordic: one for each core
+    bool m_corePortTells = false;         // for Nordic: the port of the core shows the state, not the control port
 };
 
 }  // namespace native

@@ -12,8 +12,8 @@ public:
     explicit MockEngine(QObject* parent = nullptr) : IProgrammerEngine(parent) {}
 
     void configureTarget(const TargetSettings& s) override {
-        configured << QString("%1@%2:%3:%4:%5:%6").arg(s.chipName).arg(s.speedKhz).arg(s.probeId, s.chipDescriptionPath)
-                          .arg(s.protocol == DebugProtocol::Jtag ? "jtag" : "swd").arg(s.connectUnderReset ? "cur" : "-");
+        configured << QString("%1@%2:%3:%4:%5").arg(s.chipName).arg(s.speedKhz).arg(s.probeId, s.chipDescriptionPath)
+                          .arg(s.connectUnderReset ? "cur" : "-");
     }
     void verifyFile(const QString& filePath, uint32_t baseAddress) override {
         commands << QString("verify:%1@0x%2").arg(filePath).arg(baseAddress, 0, 16);
@@ -35,8 +35,6 @@ public:
     void unlockTarget() override { commands << "unlock"; m_busy = true; }
     void lockTarget() override { commands << "lock"; m_busy = true; }
     void requestCapabilities(const QString&) override {}
-    bool handlesProtectionOf(const QString&) const override { return handlesProtection; }
-    bool handlesTarget(const TargetSettings& s) override { return handlesAnyTarget && s.protocol == DebugProtocol::Swd; }
     void programFile(const QString& filePath, uint32_t baseAddress, bool verify) override {
         commands << QString("program:%1@0x%2%3").arg(filePath).arg(baseAddress, 0, 16).arg(verify ? ":verify" : "");
         m_busy = true;
@@ -66,8 +64,6 @@ public:
     QStringList configured;
     QList<ChipEntry> chips;
     ChipMemoryMap memory;
-    bool handlesProtection = true;
-    bool handlesAnyTarget = true;
 
 private:
     bool m_connected = false;

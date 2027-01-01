@@ -22,6 +22,20 @@ static_assert(kLevel1 != kOpen && kLevel1 != kPermanent, "this must be level 1")
 
 constexpr std::chrono::seconds kEraseTimeout{60};  // removing the protection erases the whole flash
 
+// Registers of Nordic's control access port.
+constexpr uint8_t kNordicReset = 0x00;
+constexpr uint8_t kNordicEraseAll = 0x04;
+constexpr uint8_t kNordicEraseAllStatus = 0x08;
+constexpr uint8_t kNordicProtectStatus = 0x0C;
+
+void waitForPort(DebugProbe& probe, uint8_t port, uint8_t address, uint32_t value) {
+    const auto end = std::chrono::steady_clock::now() + kEraseTimeout;
+    while (probe.readAp(port, address) != value) {
+        if (std::chrono::steady_clock::now() > end) throw ProbeError(ProbeError::Kind::Timeout, "the chip did not finish erasing");
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    }
+}
+
 int levelOf(uint32_t rdp) {
     return rdp == kOpen ? 0 : rdp == kPermanent ? 2 : 1;
 }
@@ -113,6 +127,21 @@ std::optional<ReadProtection> ReadProtection::forChip(const std::string& chipNam
         return r;
     }
     if (is({"STM32H7"}) && !is({"STM32H7R", "STM32H7S"})) return simple(Kind::OptionStart, 0x52002000);
+    if (is({"NRF52", "NRF53", "NRF91"})) {
+        r.m_kind = Kind::Nordic;
+        if (is({"NRF52"})) r.m_controlPorts = {1};
+        else if (is({"NRF53"})) r.m_controlPorts = {3, 2};  // the network core first
+        else r.m_controlPorts = {4};
+        r.m_corePortTells = is({"NRF53"});
+        return r;
+    }
+    if (is({"NRF54L"})) {
+        r.m_kind = Kind::NordicL;
+        r.m_controlPorts = {2};
+        r.m_corePortTells = true;
+        return r;
+    }
+    if (is({"ATSAMD1", "ATSAMD2", "ATSAMDA", "ATSAMD5", "ATSAME5", "PIC32CX"})) return simple(Kind::Microchip, 0x41002100);
     if (is({"STM32L0"})) return simple(Kind::Eeprom, 0x40022000);
     if (is({"STM32L1"})) return simple(Kind::Eeprom, 0x40023C00);
     return std::nullopt;
@@ -129,6 +158,13 @@ int ReadProtection::level(DebugProbe& probe) const {
     case Kind::OptionRegister: return levelOf(probe.readWord(m_base + (m_trustZone ? 0x40 : 0x20)) & 0xFF);
     case Kind::OptionStart: return levelOf((probe.readWord(m_base + 0x1C) >> 8) & 0xFF);
     case Kind::Eeprom: return levelOf(probe.readWord(m_base + 0x1C) & 0xFF);
+    case Kind::Nordic:
+    case Kind::NordicL:
+        // CSW.DeviceEn of the main core. The second core of the nRF5340 is often switched off, which
+        // looks the same as locked, so it is not asked.
+        if (m_corePortTells) return (probe.readAp(0, 0x00) & (1u << 6)) != 0 ? 0 : 1;
+        return probe.readAp(m_controlPorts.front(), kNordicProtectStatus) != 0 ? 0 : 1;
+    case Kind::Microchip: return (probe.readWord(m_base) & (1u << 16)) != 0 ? 1 : 0;  // STATUSB.PROT
     }
     return 0;
 }
@@ -146,8 +182,74 @@ bool ReadProtection::change(DebugProbe& probe, bool wantLock) const {
     case Kind::OptionRegister: return changeOptionRegister(probe, wantLock);  // also looks at TrustZone
     case Kind::OptionStart: return now != (wantLock ? 1 : 0) && changeOptionStart(probe, wantLock);
     case Kind::Eeprom: return now != (wantLock ? 1 : 0) && changeEeprom(probe, wantLock);
+    case Kind::Nordic:
+    case Kind::NordicL:
+    case Kind::Microchip:
+        if (wantLock) throw ProbeError(ProbeError::Kind::Unsupported, "locking this chip is not supported");
+        if (now == 0) return false;
+        if (m_kind == Kind::Nordic) eraseNordic(probe);
+        else if (m_kind == Kind::NordicL) eraseNordicL(probe);
+        else eraseMicrochip(probe);
+        return true;
     }
     return false;
+}
+
+// Nordic's control access port erases everything and opens the chip (nRF product specifications,
+// "CTRL-AP"). Newer chips lock themselves again at the next power-on unless their program forbids it.
+void ReadProtection::eraseNordic(DebugProbe& probe) const {
+    for (uint8_t port : m_controlPorts) {
+        probe.writeAp(port, kNordicEraseAll, 1);
+        waitForPort(probe, port, kNordicEraseAllStatus, 0);
+        probe.writeAp(port, kNordicReset, 1);
+        probe.writeAp(port, kNordicReset, 0);
+        std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    }
+    if (level(probe) != 0) throw ProbeError(ProbeError::Kind::Flash, "the chip was erased but is still locked; disconnect its power and try again");
+}
+
+void ReadProtection::eraseNordicL(DebugProbe& probe) const {
+    constexpr uint32_t kReady = 1, kBusy = 2;       // ERASEALLSTATUS
+    constexpr uint32_t kHardReset = 2, kPinReset = 4;  // RESET
+    const uint8_t port = m_controlPorts.front();
+    for (int attempt = 0; attempt < 3; ++attempt) {
+        probe.writeAp(port, kNordicEraseAll, 1);
+        const auto end = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+        uint32_t status = kBusy;
+        while ((status = probe.readAp(port, kNordicEraseAllStatus)) == kBusy) {
+            if (std::chrono::steady_clock::now() > end) throw ProbeError(ProbeError::Kind::Timeout, "the chip did not finish erasing");
+            std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        }
+        probe.writeAp(port, kNordicReset, status == kReady ? kHardReset : kPinReset);
+        probe.writeAp(port, kNordicReset, 0);
+        std::this_thread::sleep_for(std::chrono::milliseconds(20));
+        if (status == kReady) return;
+    }
+    throw ProbeError(ProbeError::Kind::Flash, "the chip could not be erased");
+}
+
+// Chip erase through the address of the device service unit that stays open on a locked chip.
+void ReadProtection::eraseMicrochip(DebugProbe& probe) const {
+    constexpr uint32_t kChipErase = 1u << 4;
+    constexpr uint32_t kDone = 1u << 8, kFail = 1u << 11;  // STATUSA is the second byte
+    constexpr uint32_t kEraseLocked = 1u << 21;            // STATUSB.CELCK
+    if (probe.readWord(m_base) & kEraseLocked) {
+        throw ProbeError(ProbeError::Kind::Protected, "the program on this chip has forbidden erasing it from outside");
+    }
+    probe.writeWord(m_base, kChipErase | kDone | kFail);  // old results are cleared by writing 1
+    const auto end = std::chrono::steady_clock::now() + kEraseTimeout;
+    for (;;) {
+        const uint32_t status = probe.readWord(m_base);
+        if (status & kFail) throw ProbeError(ProbeError::Kind::Flash, "the chip reports that the erase failed");
+        if (status & kDone) break;
+        if (std::chrono::steady_clock::now() > end) throw ProbeError(ProbeError::Kind::Timeout, "the chip did not finish erasing");
+        std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    }
+    // The chip looks at its protection only after a reset.
+    probe.setReset(true);
+    std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    probe.setReset(false);
+    std::this_thread::sleep_for(std::chrono::milliseconds(10));
 }
 
 // The option bytes can only be erased together. An erased block means level 1, so removing the

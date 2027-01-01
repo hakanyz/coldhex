@@ -24,26 +24,21 @@ namespace ProbeInspect {
 // False when the text is not from a J-Link Commander.
 bool parseJLinkBanner(const QString& output, ProbeDetails* details);
 
-// Reads the {"event":"probe",...} line of `coldhex-flash info`. False when there is none.
-bool parseHelperInfo(const QString& output, ProbeDetails* details);
-
 // One console line, e.g. "ST-Link V2 | target voltage 3.27 V".
 QString describe(const ProbeDetails& details);
 
 }  // namespace ProbeInspect
 
-// Asks one probe at a time who it is and which voltage it sees. A J-Link is asked through SEGGER's
-// J-Link Commander (so it keeps SEGGER's USB driver), every other probe through the coldhex-flash
-// helper. Nothing here connects to a chip.
+// Asks one J-Link at a time who it is and which voltage it sees, through SEGGER's J-Link Commander,
+// so that it keeps SEGGER's USB driver. Nothing here connects to a chip.
 class ProbeInspector : public QObject {
     Q_OBJECT
 
 public:
     explicit ProbeInspector(QObject* parent = nullptr);
 
-    // Queues a probe (VID:PID[:serial]). `commanderPath` is the J-Link Commander, `helperPath` the
-    // coldhex-flash helper; either may be empty when it is not installed.
-    void inspect(const QString& selector, const QString& commanderPath, const QString& helperPath);
+    // Queues a J-Link (VID:PID[:serial]). `commanderPath` may be empty when it is not installed.
+    void inspect(const QString& selector, const QString& commanderPath);
     bool isRunning() const { return m_busy; }
 
 signals:
@@ -59,7 +54,6 @@ private:
     struct Job {
         QString selector;
         QString commander;
-        QString helper;
     };
     void startNext();
     void complete(bool ok, const QString& error);
@@ -68,7 +62,6 @@ private:
     Job m_current;
     QProcess* m_process = nullptr;
     QTimer* m_timeout;
-    bool m_isJLink = false;
     bool m_done = false;
     bool m_busy = false;  // a job is being asked, including the moment before its process exists
     ProbeDetails m_details;

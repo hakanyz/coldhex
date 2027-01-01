@@ -41,27 +41,6 @@ private slots:
         QVERIFY(!parseJLinkBanner("Connecting to J-Link via USB...FAILED: Cannot connect to J-Link.\r\n", &d));
     }
 
-    void readsHelperAnswerWithVoltage() {
-        const QString out =
-            "{\"event\":\"probe\",\"name\":\"ST-Link V2\",\"voltage\":3.2689}\n"
-            "{\"event\":\"result\",\"ok\":true}\n";
-        ProbeDetails d;
-        QVERIFY(parseHelperInfo(out, &d));
-        QCOMPARE(d.name, QString("ST-Link V2"));
-        QVERIFY(qAbs(d.voltage - 3.2689) < 0.0001);
-    }
-
-    void helperNullVoltageMeansUnknown() {
-        ProbeDetails d;
-        QVERIFY(parseHelperInfo("{\"event\":\"probe\",\"name\":\"CMSIS-DAP\",\"voltage\":null}\n", &d));
-        QVERIFY(!d.hasVoltage());
-    }
-
-    void helperErrorIsNotAnAnswer() {
-        ProbeDetails d;
-        QVERIFY(!parseHelperInfo("{\"event\":\"result\",\"ok\":false,\"error\":\"no debug probe found\"}\n", &d));
-    }
-
     void describesWhatIsKnown() {
         ProbeDetails d;
         d.name = "ST-Link V2";

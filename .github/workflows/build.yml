@@ -16,7 +16,6 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  PROBE_RS_VERSION: "0.32.0"
   QT_VERSION: "6.8.3"
 
 jobs:
@@ -40,31 +39,10 @@ jobs:
         shell: bash
         run: echo "$IQTA_TOOLS/mingw1310_64/bin" >> "$GITHUB_PATH"
 
-      - name: Download probe-rs
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = 'Stop'
-          $base = "https://github.com/probe-rs/probe-rs/releases/download/v$env:PROBE_RS_VERSION"
-          $file = "probe-rs-tools-x86_64-pc-windows-msvc.zip"
-          Invoke-WebRequest "$base/$file" -OutFile $file
-          Invoke-WebRequest "$base/$file.sha256" -OutFile "$file.sha256"
-          $expected = ((Get-Content "$file.sha256" -Raw).Trim() -split '\s+')[0]
-          $actual = (Get-FileHash $file -Algorithm SHA256).Hash
-          if ($expected -ne $actual) { throw "probe-rs checksum mismatch" }
-          Expand-Archive $file -DestinationPath probe-rs-unpacked
-          New-Item -ItemType Directory -Force third_party/probe-rs | Out-Null
-          foreach ($name in 'probe-rs.exe', 'LICENSE-MIT', 'LICENSE-APACHE') {
-            $found = Get-ChildItem probe-rs-unpacked -Recurse -File -Filter $name | Select-Object -First 1
-            if (-not $found) { throw "$name is missing in $file" }
-            Copy-Item $found.FullName third_party/probe-rs/
-          }
-          Get-ChildItem third_party/probe-rs
-
       - name: Configure
         shell: bash
         run: >
           cmake -S . -B build -G "MinGW Makefiles" -DCMAKE_BUILD_TYPE=Release
-          -DCOLDHEX_PROBE_RS_DIR="$PWD/third_party/probe-rs"
 
       # The first errors are shown as annotations, which can be read without opening the log.
       - name: Build
@@ -114,25 +92,9 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y cmake ninja-build qt6-base-dev qt6-base-dev-tools libgl1-mesa-dev libudev1 libudev-dev pkg-config
 
-      - name: Download probe-rs
-        run: |
-          base="https://github.com/probe-rs/probe-rs/releases/download/v${PROBE_RS_VERSION}"
-          file="probe-rs-tools-x86_64-unknown-linux-gnu.tar.xz"
-          mkdir -p third_party/probe-rs
-          curl -sSL -o "$file" "$base/$file"
-          curl -sSL -o "$file.sha256" "$base/$file.sha256"
-          expected=$(cut -d' ' -f1 "$file.sha256")
-          actual=$(sha256sum "$file" | cut -d' ' -f1)
-          [ "$expected" = "$actual" ] || { echo "probe-rs checksum mismatch"; exit 1; }
-          tar -xJf "$file" --strip-components=1 -C third_party/probe-rs --wildcards '*/probe-rs' '*/LICENSE-MIT' '*/LICENSE-APACHE'
-          chmod +x third_party/probe-rs/probe-rs
-          # Must run on Ubuntu 22.04, otherwise the package would be broken there.
-          third_party/probe-rs/probe-rs --version
-
       - name: Configure
         run: >
           cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
-          -DCOLDHEX_PROBE_RS_DIR="$PWD/third_party/probe-rs"
 
       # The first errors are shown as annotations, which can be read without opening the log.
       - name: Build

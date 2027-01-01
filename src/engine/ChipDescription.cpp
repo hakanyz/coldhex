@@ -74,7 +74,7 @@ QStringList ChipDescription::variantNamesFromFile(const QString& path, QString* 
     const QString text = QString::fromUtf8(file.readAll());
     const QStringList names = variantNames(text);
     if (names.isEmpty()) {
-        if (error) *error = path + " does not look like a probe-rs chip description (no variants found).";
+        if (error) *error = path + " does not look like a chip description (no variants found).";
         return {};
     }
     if (family) *family = familyName(text);

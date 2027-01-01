@@ -3,29 +3,17 @@
 #include "IProgrammerEngine.h"
 
 // The engine the window talks to. It owns no hardware code itself: it passes every call on to
-// the probe-rs engine, or to the J-Link engine when the selected probe is a J-Link and SEGGER's
-// J-Link software is installed (the J-Link engine is then null otherwise). The signals of both
-// engines are passed on, so the rest of the program sees one engine.
+// ColdHex's own engine, or to the J-Link engine when the selected probe is a J-Link and SEGGER's
+// J-Link software is installed (the J-Link engine is null otherwise). The signals of both are
+// passed on, so the rest of the program sees one engine.
 //
-// When setNativeEnabled(true) was called, ColdHex's own engine takes the place of probe-rs for all
-// probes but J-Links. Chips it cannot connect to, JTAG, and Lock and Unlock for the chips it has no
-// recipe for still go to probe-rs, without the user having to care.
-//
-// The probe list comes from ColdHex's own engine when it is switched on, otherwise from probe-rs.
-// The chip list then holds what either of the two can work with. Memory maps always come from ColdHex's own data; probe-rs is only asked for chips
-// that are missing there.
+// The probe list, the chip list and the memory maps always come from ColdHex's own engine.
 class RoutingEngine : public IProgrammerEngine {
     Q_OBJECT
 
 public:
-    // No engine is owned; `jlink` and `native` may be null.
-    RoutingEngine(IProgrammerEngine* probeRs, IProgrammerEngine* jlink, QObject* parent = nullptr,
-                  IProgrammerEngine* native = nullptr);
-
-    // Works on systems NativeEngine::isAvailable() names. Not while an operation runs. Closes a connection when the engine changes.
-    void setNativeEnabled(bool enabled);
-    bool nativeEnabled() const { return m_native && m_nativeEnabled; }
-    bool usesNative() const;  // for the selected probe
+    // No engine is owned; `jlink` may be null.
+    RoutingEngine(IProgrammerEngine* own, IProgrammerEngine* jlink, QObject* parent = nullptr);
 
     void configureTarget(const TargetSettings& settings) override;
     ChipMemoryMap queryMemoryMap(const QString& chipName, const QString& chipDescriptionPath) override;
@@ -34,6 +22,7 @@ public:
     bool isConnected() const override;
     bool isBusy() const override;
     void checkTargetConnection() override;
+    void waitUntilProbeIsFree() override;
 
     void eraseTarget(bool fullErase = true) override;
     void unlockTarget() override;
@@ -52,23 +41,12 @@ public:
     bool usesJLink() const { return m_active == m_jlink && m_jlink != nullptr; }
 
 private:
-    // Picks the engine for the present settings. A running connection is closed first when the
-    // engine changes, since the old engine cannot serve the new target.
+    // Picks the engine for the selected probe. A running connection is closed first when the engine
+    // changes, since the old engine cannot serve the new probe.
     void select();
-    void onChipList(IProgrammerEngine* engine, bool ok, const QList<ChipEntry>& chips, const QString& error);
-    // The engine for Lock and Unlock, ready to use.
-    IProgrammerEngine* protectionEngine();
 
-    IProgrammerEngine* m_probeRs;
+    IProgrammerEngine* m_own;
     IProgrammerEngine* m_jlink;
-    IProgrammerEngine* m_native;
-    bool m_nativeEnabled = false;
     IProgrammerEngine* m_active;
     TargetSettings m_settings;  // the last ones
-
-    // Chip lists that are still to come, and what came so far.
-    int m_listsToCome = 0;
-    QList<ChipEntry> m_nativeChips;
-    QList<ChipEntry> m_probeRsChips;
-    QString m_chipListError;
 };

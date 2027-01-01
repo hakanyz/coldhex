@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.16)
 
-project(coldhex VERSION 1.1.0 LANGUAGES CXX)
+project(coldhex VERSION 1.1.1 LANGUAGES CXX)
 
 # Shown in the program and in the package names: empty for a stable release, "-beta1" for a pre-release.
 # The release tag must be v<version><suffix>, for example v1.0.0.
@@ -22,8 +22,7 @@ set(CMAKE_AUTOUIC ON)
 
 find_package(Qt6 REQUIRED COMPONENTS Widgets Network)
 
-# ColdHex's own probe drivers (ST-Link, CMSIS-DAP): plain C++, without Qt. NativeEngine uses them;
-# they are to replace probe-rs step by step.
+# ColdHex's own probe drivers (ST-Link, CMSIS-DAP): plain C++, without Qt. NativeEngine uses them.
 add_library(coldhex_native STATIC
     src/native/DebugProbe.h
     src/native/UsbPipe.h
@@ -34,6 +33,8 @@ add_library(coldhex_native STATIC
     src/native/StLinkProbe.cpp
     src/native/CmsisDapProbe.h
     src/native/CmsisDapProbe.cpp
+    src/native/ChipAccess.h
+    src/native/ChipAccess.cpp
     src/native/ArmTarget.h
     src/native/ArmTarget.cpp
     src/native/FlashAlgorithm.h
@@ -93,9 +94,6 @@ set(SOURCES
     src/core/FirmwareFiles.cpp
     src/engine/ChipDescription.h
     src/engine/ChipDescription.cpp
-    src/engine/BundledChips.h
-    src/engine/BundledChips.cpp
-    src/engine/ProbeRsLocator.h
     src/engine/JLinkCommands.h
     src/engine/JLinkCommands.cpp
     src/engine/JLinkLogProgress.h
@@ -112,9 +110,6 @@ set(SOURCES
     src/core/ChipDatabase.cpp
     src/core/YamlNode.h
     src/core/YamlNode.cpp
-    src/engine/ProbeRsLocator.cpp
-    src/engine/UsbScanner.h
-    src/engine/UsbScanner.cpp
     src/engine/ProbeInspector.h
     src/engine/ProbeInspector.cpp
     src/engine/SystemCheck.h
@@ -134,10 +129,6 @@ set(SOURCES
     src/ui/Theme.h
     src/ui/Theme.cpp
     src/engine/IProgrammerEngine.h
-    src/engine/ProbeRsEngine.h
-    src/engine/ProbeRsEngine.cpp
-    src/engine/FlashProgressParser.h
-    src/engine/FlashProgressParser.cpp
     src/engine/ConnectionAdvice.h
     src/engine/ConnectionAdvice.cpp
 )
@@ -191,38 +182,9 @@ set_target_properties(coldhex PROPERTIES
 
 qt_finalize_executable(coldhex)
 
-# The coldhex-flash helper (Rust, tools/coldhex-flash) reports real progress while erasing and
-# programming. It is built with cargo and put next to the program. Without cargo, or with
-# -DCOLDHEX_BUILD_FLASH_HELPER=OFF, ColdHex still works: it then uses the probe-rs command line
-# alone and shows no percentage for those steps.
-option(COLDHEX_BUILD_FLASH_HELPER "Build the coldhex-flash helper (needs cargo)" ON)
-set(COLDHEX_FLASH_HELPER_EXE "")
-if(COLDHEX_BUILD_FLASH_HELPER)
-    find_program(COLDHEX_CARGO cargo HINTS "$ENV{USERPROFILE}/.cargo/bin" "$ENV{HOME}/.cargo/bin")
-    if(COLDHEX_CARGO)
-        set(COLDHEX_FLASH_HELPER_DIR "${CMAKE_BINARY_DIR}/coldhex-flash-target")
-        set(COLDHEX_FLASH_HELPER_EXE "${COLDHEX_FLASH_HELPER_DIR}/release/coldhex-flash${CMAKE_EXECUTABLE_SUFFIX}")
-        add_custom_target(coldhex_flash_helper ALL
-            COMMAND "${COLDHEX_CARGO}" build --release --locked
-                    --manifest-path "${CMAKE_CURRENT_SOURCE_DIR}/tools/coldhex-flash/Cargo.toml"
-                    --target-dir "${COLDHEX_FLASH_HELPER_DIR}"
-            COMMAND ${CMAKE_COMMAND} -E copy_if_different
-                    "${COLDHEX_FLASH_HELPER_EXE}" "$<TARGET_FILE_DIR:coldhex>"
-            COMMENT "Building the coldhex-flash helper"
-            VERBATIM)
-        add_dependencies(coldhex coldhex_flash_helper)
-    else()
-        message(STATUS "cargo not found: building without the coldhex-flash helper (no progress percentage)")
-    endif()
-endif()
-
 # ---------------------------------------------------------------------------
 # Installation and packaging
 # ---------------------------------------------------------------------------
-# A probe-rs executable can be shipped inside the package. Point this at a folder that
-# contains it (probe-rs or probe-rs.exe); the packaging workflow downloads it for you.
-set(COLDHEX_PROBE_RS_DIR "" CACHE PATH "Folder containing the probe-rs executable to ship with the package")
-
 include(GNUInstallDirs)
 if(WIN32)
     # Qt's deploy script puts the Qt DLLs in bin/, so the program lives there too.
@@ -232,7 +194,6 @@ if(WIN32)
         qt_generate_deploy_app_script(TARGET coldhex OUTPUT_SCRIPT COLDHEX_DEPLOY_SCRIPT NO_UNSUPPORTED_PLATFORM_ERROR)
         install(SCRIPT ${COLDHEX_DEPLOY_SCRIPT})
     endif()
-    set(COLDHEX_PROBE_RS_DEST "bin")
     set(COLDHEX_NOTICE_DEST ".")
 else()
     install(TARGETS coldhex RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
@@ -240,8 +201,6 @@ else()
     install(FILES resources/icons/coldhex.png DESTINATION ${CMAKE_INSTALL_DATADIR}/icons/hicolor/256x256/apps)
     install(FILES resources/icons/coldhex.svg DESTINATION ${CMAKE_INSTALL_DATADIR}/icons/hicolor/scalable/apps)
     install(FILES packaging/linux/69-coldhex.rules DESTINATION lib/udev/rules.d)
-    # The program looks for probe-rs in ../lib/coldhex relative to its own folder.
-    set(COLDHEX_PROBE_RS_DEST "lib/coldhex")
     set(COLDHEX_NOTICE_DEST "share/doc/coldhex")
 endif()
 install(FILES
@@ -250,20 +209,10 @@ install(FILES
     packaging/licenses/GPL-3.0.txt
     DESTINATION ${COLDHEX_NOTICE_DEST})
 
-if(COLDHEX_FLASH_HELPER_EXE)
-    install(PROGRAMS "${COLDHEX_FLASH_HELPER_EXE}" DESTINATION ${COLDHEX_PROBE_RS_DEST})
-endif()
-
-if(COLDHEX_PROBE_RS_DIR)
-    find_program(COLDHEX_PROBE_RS_EXE NAMES probe-rs PATHS "${COLDHEX_PROBE_RS_DIR}" NO_DEFAULT_PATH REQUIRED)
-    install(PROGRAMS "${COLDHEX_PROBE_RS_EXE}" DESTINATION ${COLDHEX_PROBE_RS_DEST})
-    foreach(license LICENSE-MIT LICENSE-APACHE)
-        if(EXISTS "${COLDHEX_PROBE_RS_DIR}/${license}")
-            install(FILES "${COLDHEX_PROBE_RS_DIR}/${license}" DESTINATION ${COLDHEX_NOTICE_DEST}
-                    RENAME "probe-rs-${license}")
-        endif()
-    endforeach()
-endif()
+# The licences of the chip data that is built into the program (see THIRD_PARTY_NOTICES.md).
+foreach(license LICENSE-MIT LICENSE-APACHE)
+    install(FILES "resources/targets/${license}" DESTINATION ${COLDHEX_NOTICE_DEST} RENAME "chip-data-${license}")
+endforeach()
 
 set(CPACK_PACKAGE_NAME "coldhex")
 set(CPACK_PACKAGE_VENDOR "ColdHex Project")
@@ -453,32 +402,15 @@ if(COLDHEX_BUILD_TESTS)
     target_link_libraries(tst_slotvalidator PRIVATE Qt6::Core Qt6::Test)
     add_test(NAME tst_slotvalidator COMMAND tst_slotvalidator)
 
-    add_executable(tst_probelist
-        tests/tst_proberslist.cpp
-        src/engine/ProbeRsEngine.cpp
-    src/engine/FlashProgressParser.h
-    src/engine/FlashProgressParser.cpp
-        src/engine/ConnectionAdvice.cpp
-        src/engine/ChipDescription.cpp
-        src/engine/ProbeRsLocator.cpp
-        src/engine/ProbeRsEngine.h
-        src/engine/IProgrammerEngine.h
-    )
-    target_include_directories(tst_probelist PRIVATE src)
-    target_link_libraries(tst_probelist PRIVATE Qt6::Core Qt6::Test)
-    add_test(NAME tst_probelist COMMAND tst_probelist)
+    add_executable(tst_chipmemory tests/tst_chipmemory.cpp src/engine/ChipMemory.h)
+    target_include_directories(tst_chipmemory PRIVATE src)
+    target_link_libraries(tst_chipmemory PRIVATE Qt6::Core Qt6::Test)
+    add_test(NAME tst_chipmemory COMMAND tst_chipmemory)
 
     add_executable(tst_chipcatalog
         tests/tst_chipcatalog.cpp
         src/core/ChipCatalog.cpp
         src/core/ChipCatalog.h
-        src/engine/ProbeRsEngine.cpp
-    src/engine/FlashProgressParser.h
-    src/engine/FlashProgressParser.cpp
-        src/engine/ConnectionAdvice.cpp
-        src/engine/ChipDescription.cpp
-        src/engine/ProbeRsLocator.cpp
-        src/engine/ProbeRsEngine.h
         src/engine/IProgrammerEngine.h
     )
     target_include_directories(tst_chipcatalog PRIVATE src)
@@ -494,44 +426,15 @@ if(COLDHEX_BUILD_TESTS)
     target_link_libraries(tst_chipdescription PRIVATE Qt6::Core Qt6::Test)
     add_test(NAME tst_chipdescription COMMAND tst_chipdescription)
 
-    add_executable(tst_bundledchips
-        tests/tst_bundledchips.cpp
-        src/engine/BundledChips.cpp
-        src/engine/BundledChips.h
-    )
-    target_include_directories(tst_bundledchips PRIVATE src)
-    target_link_libraries(tst_bundledchips PRIVATE Qt6::Core Qt6::Test)
-    add_test(NAME tst_bundledchips COMMAND tst_bundledchips)
-
     add_executable(tst_systemcheck
         tests/tst_systemcheck.cpp
         src/engine/SystemCheck.cpp
         src/engine/SystemCheck.h
-        src/engine/UsbScanner.cpp
-        src/engine/UsbScanner.h
-        src/engine/ProbeRsEngine.cpp
-    src/engine/FlashProgressParser.h
-    src/engine/FlashProgressParser.cpp
-        src/engine/ConnectionAdvice.cpp
-        src/engine/ChipDescription.cpp
-        src/engine/ProbeRsEngine.h
-        src/engine/ProbeRsLocator.cpp
         src/engine/IProgrammerEngine.h
     )
     target_include_directories(tst_systemcheck PRIVATE src)
     target_link_libraries(tst_systemcheck PRIVATE coldhex_native Qt6::Core Qt6::Test)
     add_test(NAME tst_systemcheck COMMAND tst_systemcheck)
-
-    add_executable(tst_usbscanner
-        tests/tst_usbscanner.cpp
-        src/engine/UsbScanner.cpp
-        src/engine/UsbScanner.h
-        src/engine/ProbeRsLocator.cpp
-        src/engine/ProbeRsLocator.h
-    )
-    target_include_directories(tst_usbscanner PRIVATE src)
-    target_link_libraries(tst_usbscanner PRIVATE Qt6::Core Qt6::Test)
-    add_test(NAME tst_usbscanner COMMAND tst_usbscanner)
 
     add_executable(tst_connectionadvice
         tests/tst_connectionadvice.cpp
@@ -607,15 +510,6 @@ if(COLDHEX_BUILD_TESTS)
     target_include_directories(tst_routingengine PRIVATE src tests)
     target_link_libraries(tst_routingengine PRIVATE Qt6::Core Qt6::Test)
     add_test(NAME tst_routingengine COMMAND tst_routingengine)
-
-    add_executable(tst_flashprogressparser
-        tests/tst_flashprogressparser.cpp
-        src/engine/FlashProgressParser.cpp
-        src/engine/FlashProgressParser.h
-    )
-    target_include_directories(tst_flashprogressparser PRIVATE src)
-    target_link_libraries(tst_flashprogressparser PRIVATE Qt6::Core Qt6::Test)
-    add_test(NAME tst_flashprogressparser COMMAND tst_flashprogressparser)
 
     add_executable(tst_operationstatus
         tests/tst_operationstatus.cpp

@@ -67,8 +67,7 @@ QString readProfile(const QJsonObject& o, const QString& baseDir, Profile& p) {
     if (!(err = text("interface", kMaxTextLength, iface)).isEmpty()) return err;
     iface = iface.toUpper();
     if (iface.isEmpty()) iface = QStringLiteral("SWD");
-    if (iface != QLatin1String("SWD") && iface != QLatin1String("JTAG")) return QStringLiteral("interface must be SWD or JTAG");
-    p.interfaceName = iface;
+    if (iface != QLatin1String("SWD")) return QStringLiteral("ColdHex supports only the SWD interface");
 
     const QJsonValue speed = o.value(QStringLiteral("speedKhz"));
     if (!speed.isUndefined() && !speed.isNull()) {
@@ -124,7 +123,7 @@ QByteArray ProfileTransfer::toJson(const QList<NamedProfile>& profiles, const QS
         o["name"] = n.name;
         o["manufacturer"] = p.manufacturer;
         o["chip"] = p.chip;
-        o["interface"] = p.interfaceName;
+        o["interface"] = QStringLiteral("SWD");  // versions up to 1.1.0 want to know
         o["speedKhz"] = p.speedKhz;
         o["slot1Path"] = includePaths ? pathForExport(p.slot1Path, baseDir) : QString();
         o["slot2Path"] = includePaths ? pathForExport(p.slot2Path, baseDir) : QString();

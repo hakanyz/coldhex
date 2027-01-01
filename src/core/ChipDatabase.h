@@ -26,9 +26,10 @@ struct DatabaseChip {
 
     QString name;
     QString family;
-    // The debug access port of the main core. The engine can only use port 0 of the older kind
-    // (ADIv5); -1 stands for the newer kind (ADIv6).
+    // The debug access port of the main core: a number for the older kind (ADIv5), an address for
+    // the newer one (ADIv6). The one that is not used is -1 or 0.
     int accessPort = 0;
+    quint32 portAddress = 0;
     QString core;  // type of the main core, for example "armv7em"
     QList<Region> regions;
     QList<Algorithm> algorithms;
@@ -43,7 +44,7 @@ struct DatabaseChip {
     // RAM the algorithm can run in.
     std::optional<native::RamArea> ramFor(const native::FlashAlgorithm& algorithm) const;
 
-    // Reads a chip out of a probe-rs target description (YAML). `name` is a chip or a part number.
+    // Reads a chip out of a chip description (YAML, the format of probe-rs). `name` is a chip or a part number.
     static std::optional<DatabaseChip> fromYaml(const QString& yaml, const QString& name, QString* error = nullptr);
 };
 
@@ -61,6 +62,7 @@ public:
         QString name;
         QString core;
         int accessPort = -1;
+        quint32 portAddress = 0;
     };
     // The built-in chips the engine can work with (those with a Cortex-M core), by family.
     const QList<Entry>& chips();
@@ -74,6 +76,7 @@ private:
         QStringList partNumbers;
         QString core;
         int accessPort = -1;
+        quint32 portAddress = 0;
     };
     static QList<Outline> outlineOf(const QString& yaml, QString* family = nullptr);
     void buildIndex();

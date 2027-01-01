@@ -164,6 +164,42 @@ private:
 
 Q_DECLARE_METATYPE(FakeController::Family)
 
+// A Nordic chip, whose control access ports erase it, or a Microchip SAM with its device service unit.
+class FakeEraseUnit : public FakeController {
+public:
+    FakeEraseUnit() : FakeController(Family::F4, 0x55) {}
+    bool locked = true;
+    bool eraseForbidden = false;
+    std::vector<int> erased;  // the ports that were used, -1 for the unit of a SAM
+    bool pinPulled = false;
+    uint32_t busyValue = 1, doneValue = 0;
+
+    uint32_t readAp(uint8_t port, uint8_t address) override {
+        if (port == 0) return locked ? 0 : 1u << 6;  // CSW of the core
+        if (address == 0x0C) return locked ? 0 : 1;
+        if (address == 0x08) return m_busy-- > 0 ? busyValue : doneValue;
+        return 0;
+    }
+    void writeAp(uint8_t port, uint8_t address, uint32_t value) override {
+        if (address == 0x04 && value == 1) { erased.push_back(port); m_busy = 3; }
+        if (address == 0x00 && value == 0 && !erased.empty()) locked = false;
+    }
+    void readMemory(uint32_t address, uint32_t* words, size_t) override {
+        const bool done = address == 0x41002100 && !erased.empty() && m_busy-- <= 0;
+        *words = (locked ? 1u << 16 : 0) | (eraseForbidden ? 1u << 21 : 0) | (done ? 1u << 8 : 0);
+    }
+    void writeMemory(uint32_t address, const uint32_t* words, size_t) override {
+        if (address == 0x41002100 && (*words & 0x10)) { erased.push_back(-1); m_busy = 3; }
+    }
+    void setReset(bool asserted) override {
+        if (asserted) pinPulled = true;
+        else if (!erased.empty()) locked = false;
+    }
+
+private:
+    int m_busy = 0;
+};
+
 class TestReadProtection : public QObject {
     Q_OBJECT
 
@@ -259,6 +295,43 @@ private slots:
         QCOMPARE(method->level(probe), 1);
     }
 
+    void chipsThatHideTheirCoreAreErasedFromOutside_data() {
+        QTest::addColumn<QString>("chip");
+        QTest::addColumn<QList<int>>("ports");
+        QTest::newRow("nRF52") << "nRF52840_xxAA" << QList<int>{1};
+        QTest::newRow("nRF53") << "nRF5340_xxAA" << QList<int>{3, 2};  // both cores
+        QTest::newRow("nRF91") << "nRF9160_xxAA" << QList<int>{4};
+        QTest::newRow("nRF54L") << "nRF54L15" << QList<int>{2};
+        QTest::newRow("SAM D21") << "ATSAMD21G18A" << QList<int>{-1};
+    }
+    void chipsThatHideTheirCoreAreErasedFromOutside() {
+        QFETCH(QString, chip);
+        QFETCH(QList<int>, ports);
+        const auto method = ReadProtection::forChip(chip.toStdString());
+        QVERIFY(method && method->worksWithoutCore() && !method->canLock());
+        FakeEraseUnit probe;
+        if (chip.startsWith("nRF54")) {
+            probe.busyValue = 2;
+            probe.doneValue = 1;
+        }
+        const auto used = [&]() { return QList<int>(probe.erased.begin(), probe.erased.end()); };
+        QCOMPARE(method->level(probe), 1);
+        QVERIFY(method->unlock(probe));
+        QCOMPARE(used(), ports);
+        QCOMPARE(method->level(probe), 0);
+        QCOMPARE(probe.pinPulled, chip.startsWith("ATSAM"));
+        QVERIFY(!method->unlock(probe));  // open already: nothing is erased a second time
+        QCOMPARE(used(), ports);
+        QVERIFY_EXCEPTION_THROWN(method->lock(probe), ProbeError);
+    }
+
+    void aSamThatForbidsErasingIsLeftAlone() {
+        FakeEraseUnit probe;
+        probe.eraseForbidden = true;
+        QVERIFY_EXCEPTION_THROWN(ReadProtection::forChip("ATSAME54P20A")->unlock(probe), ProbeError);
+        QVERIFY(probe.erased.empty());
+    }
+
     void trustZoneIsHandledOnStm32L5() {
         const auto method = ReadProtection::forChip("STM32L552ZE");
         FakeController probe(FakeController::Family::L5, 0xAA);
@@ -269,8 +342,8 @@ private slots:
     }
 
     void unknownFamiliesHaveNoRecipe() {
-        for (const char* chip : {"STM32H7R7I8", "STM32U575ZI", "STM32H563ZI", "STM32WB05KZ", "PY32F002B", "nRF52840_xxAA",
-                                 "ATSAMD21G18A", "RP2040", ""}) {
+        for (const char* chip : {"STM32H7R7I8", "STM32U575ZI", "STM32H563ZI", "STM32WB05KZ", "PY32F002B", "MSPM0G3507", "nRF51822_xxAA",
+                                 "ATSAM4S16C", "RP2040", ""}) {
             QVERIFY2(!ReadProtection::forChip(chip), chip);
         }
         for (const char* chip : {"stm32f407vg", "APM32F103CB", "APM32F407VG", "GD32F450ZK", "STM32WB55CC", "STM32L152RE",
