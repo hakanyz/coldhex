@@ -41,10 +41,10 @@ Artery AT32, NXP, Nordic, TI and more – in one window.
 The logic is covered by automated tests. On real boards, ColdHex was tried with ST-Link, J-Link and
 CMSIS-DAP probes:
 
-| | STM32F407 | APM32F407 | GD32F470 |
-|---|---|---|---|
-| Connect, read, erase, program, verify | yes | yes | yes, with an ST-Link |
-| Lock and Unlock (level 1) | yes | yes, with an ST-Link | yes, with an ST-Link |
+| | STM32F407 | STM32F746 | APM32F407 | GD32F470 |
+|---|---|---|---|---|
+| Connect, read, erase, program, verify | yes | yes, with an ST-Link | yes | yes, with an ST-Link |
+| Lock and Unlock (level 1) | yes | yes, with an ST-Link | yes, with an ST-Link | yes, with an ST-Link |
 
 Other chip families use the data of the chip makers but have not been tried by the project yet. Reports, good or bad, are welcome in the
 [issue tracker](https://github.com/hakanyz/coldhex/issues).

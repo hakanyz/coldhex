@@ -11,8 +11,9 @@
 - Before erasing or programming with a J-Link, ColdHex checks that the wires are good, and says so when they are not.
 
 ### Good to know
-- On real boards this version was tried with STM32F407: with a J-Link, and the version before it with an ST-Link and a CMSIS-DAP
-  probe. Lock and Unlock with a J-Link have not been tried with other chip families yet.
+- On real boards this version was tried with an STM32F407 and a J-Link, and with an STM32F746 (the first Cortex-M7) and an ST-Link.
+  The version before it was tried with an STM32F407 and an ST-Link and a CMSIS-DAP probe. Lock and Unlock with a J-Link have not
+  been tried with other chip families yet.
 - Not possible with a J-Link: unlocking Nordic and Microchip SAM chips, and *connect under reset*.
 
 New since 1.1.0: ColdHex no longer needs probe-rs, and JTAG is gone. See the
