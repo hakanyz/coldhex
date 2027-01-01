@@ -210,7 +210,7 @@ private slots:
     void opensAPackFileAndAFolder() {
         QTemporaryDir dir;
         const QByteArray algorithm(5000, 'F');
-        const QString file = writeFile(dir, QString(u"Maker.Test_DFP \u03c0.pack"),
+        const QString file = writeFile(dir, QString::fromUtf8("Maker.Test_DFP \xCF\x80.pack"),
                                        makeZip({{"Docs/other.pdsc", "<package/>", false},
                                                 {"Maker.Test_DFP.pdsc", kDescription, true},
                                                 {"flash/f4_512.flm", algorithm, true}}));

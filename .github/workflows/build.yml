@@ -138,7 +138,7 @@ jobs:
       - name: Build
         shell: bash
         run: |
-          cmake --build build --parallel 2>&1 | tee build.log && exit 0
+          cmake --build build --parallel -- -k 0 2>&1 | tee build.log && exit 0
           errors=$(grep -E 'error:|error\[|undefined reference|fatal:' build.log | sort -u | head -15 || true)
           [ -n "$errors" ] || errors=$(tail -25 build.log)
           errors="${errors//'%'/'%25'}"
