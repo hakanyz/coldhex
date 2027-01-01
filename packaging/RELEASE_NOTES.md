@@ -1,20 +1,17 @@
-## What is new in 1.1.2
+## What is new in 1.1.3
 
 ### New
-- **Lock and Unlock with a J-Link.** The same recipes as with ST-Link and CMSIS-DAP probes, and the protection is shown after
-  connecting.
+- **Lock after programming.** The Program button has a menu with its options. With this one on, a single click writes, verifies and
+  locks the chip; the button then shows a small lock. Profiles keep the choice.
+- The chip is asked afterwards whether it is locked, also after the Lock button. If it does not say so, the run fails.
+
+### Changed
+- The program options moved from the settings panel into the menu of the Program button, *Connect under reset* into the Connection
+  box. The window needs less height.
 
 ### Fixed
-- **A J-Link no longer opens a locked chip by itself.** SEGGER's software removes the read-out protection while it connects to some
-  chips, and that erases the flash. ColdHex now looks at the protection first and refuses to erase or program a locked chip until
-  you press Unlock.
-- Before erasing or programming with a J-Link, ColdHex checks that the wires are good, and says so when they are not.
+- With several probes plugged in, ColdHex selects the one used last again when it starts, and not the first in the list.
+- Programming a locked chip stops at once and says why. Before, the speed was lowered step by step and stayed low.
 
 ### Good to know
-- On real boards this version was tried with an STM32F407 and a J-Link, and with an STM32F746 (the first Cortex-M7) and an ST-Link.
-  The version before it was tried with an STM32F407 and an ST-Link and a CMSIS-DAP probe. Lock and Unlock with a J-Link have not
-  been tried with other chip families yet.
-- Not possible with a J-Link: unlocking Nordic and Microchip SAM chips, and *connect under reset*.
-
-New since 1.1.0: ColdHex no longer needs probe-rs, and JTAG is gone. See the
-[notes of 1.1.1](https://github.com/hakanyz/coldhex/releases/tag/v1.1.1).
+- Many chips, such as the STM32F7, run their program only after the power was off for a moment once they have been locked.
