@@ -151,5 +151,7 @@ ChipMemoryMap ChipDescription::memoryMap(const QString& yamlText, const QString&
 ChipMemoryMap ChipDescription::memoryMapFromFile(const QString& path, const QString& variant) {
     QFile file(path);
     if (!file.open(QIODevice::ReadOnly | QIODevice::Text)) return {};
-    return memoryMap(QString::fromUtf8(file.readAll()), variant);
+    ChipMemoryMap map = memoryMap(QString::fromUtf8(file.readAll()), variant);
+    map.joinFlashBanks();
+    return map;
 }

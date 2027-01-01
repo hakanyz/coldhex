@@ -18,20 +18,39 @@ public:
 
     bool isValid() const { return !regions.isEmpty(); }
 
-    // Cortex-M chips have their own flash below this address (ARM calls this part "Code"). Flash
-    // above it is an external chip, which is often listed too and much larger.
-    static constexpr uint64_t kEndOfInternalFlash = 0x20000000;
-
-    // The program flash: the biggest non-volatile region inside the chip.
+    // The program flash. Not simply the biggest non-volatile region: probe-rs also lists external
+    // flash chips (0x90000000 on many STM32), second addresses of the same flash and option bytes.
     const MemoryRegion* mainFlash() const {
+        constexpr uint64_t kUsualStart = 0x08000000;         // STM32, GD32, AT32, APM32 and more
+        constexpr uint64_t kEndOfInternalFlash = 0x20000000;  // external flash lies above
+        constexpr uint64_t kSmallestProgramFlash = 32 * 1024;
+        const auto rank = [](const MemoryRegion& r) {
+            if (r.start == kUsualStart) return 3;
+            if (r.start >= kEndOfInternalFlash) return 0;
+            return r.size >= kSmallestProgramFlash ? 2 : 1;
+        };
         const MemoryRegion* best = nullptr;
         for (const MemoryRegion& r : regions) {
             if (!r.nonVolatile) continue;
-            const bool internal = r.start < kEndOfInternalFlash;
-            const bool bestInternal = best && best->start < kEndOfInternalFlash;
-            if (!best || (internal && !bestInternal) || (internal == bestInternal && r.size > best->size)) best = &r;
+            if (!best || rank(r) > rank(*best) || (rank(r) == rank(*best) && r.start < best->start)) best = &r;
         }
         return best;
+    }
+
+    // Makes one region of flash banks that follow each other, so that both are read and erased and
+    // a program may span them.
+    void joinFlashBanks() {
+        for (bool joined = true; joined;) {
+            joined = false;
+            for (int i = 0; i < regions.size() && !joined; ++i) {
+                for (int j = 0; j < regions.size() && !joined; ++j) {
+                    if (i == j || !regions[i].nonVolatile || !regions[j].nonVolatile || regions[i].end() != regions[j].start) continue;
+                    regions[i].size += regions[j].size;
+                    regions.removeAt(j);
+                    joined = true;
+                }
+            }
+        }
     }
 
     // The first RAM region. Reading RAM works even when flash read-out protection is on.
