@@ -48,7 +48,7 @@ public:
 
     ChipMemoryMap queryMemoryMap(const QString&, const QString&) override { return memory; }
     void requestChipList() override { emit chipListReady(true, chips, QString()); }
-    void requestProbeList() override { emit probeListReady(true, {}, QString()); }
+    void requestProbeList() override { emit probeListReady(true, probes, QString()); }
 
     // Completes the command that is currently running.
     void finish(bool success) {
@@ -63,6 +63,7 @@ public:
     QStringList commands;
     QStringList configured;
     QList<ChipEntry> chips;
+    QList<ProbeInfo> probes;
     ChipMemoryMap memory;
 
 private:

@@ -42,6 +42,7 @@ ProbeSelector::ProbeSelector(QWidget* window, QComboBox* probeBox, IProgrammerEn
     : QObject(window), m_window(window), m_box(probeBox), m_engine(engine), m_isBusy(std::move(isBusy))
 {
     connect(m_engine, &IProgrammerEngine::probeListReady, this, &ProbeSelector::onProbeListReady);
+    connect(m_box, QOverload<int>::of(&QComboBox::activated), this, &ProbeSelector::keepSelected);  // by the user only
 
     // Look again whenever the window is activated.
     m_window->installEventFilter(this);
@@ -76,10 +77,15 @@ QString ProbeSelector::selector() const {
 }
 
 QString ProbeSelector::label() const {
-    return m_box->currentText();
+    return m_wanted.isEmpty() ? m_box->currentText() : m_wanted;
+}
+
+void ProbeSelector::keepSelected() {
+    if (!selector().isEmpty()) m_wanted = m_box->currentText();
 }
 
 void ProbeSelector::restore(const QString& label) {
+    if (label.contains('[')) m_wanted = label;  // at the start the list of probes is still empty
     const int idx = findProbe(label);
     if (idx >= 0) m_box->setCurrentIndex(idx);
 }
@@ -182,8 +188,13 @@ void ProbeSelector::onProbeListReady(bool success, const QList<ProbeInfo>& probe
         m_box->addItem(label, p.selector());
         emit message("INFO", QString("Found probe: %1").arg(label));
     }
-    const int idx = findProbe(previous);
+    int idx = findProbe(m_wanted);
+    const bool missing = idx < 0 && !m_wanted.isEmpty();
+    if (idx < 0) idx = findProbe(previous);
     if (idx >= 0) m_box->setCurrentIndex(idx);
+    if (missing) {
+        emit message("WARNING", QString("The probe used last (%1) is not plugged in. Selected now: %2.").arg(m_wanted, m_box->currentText()));
+    }
 
     if (probes.size() > 1) {
         const QString msg = QString("%1 probes found. Using: %2. Check the Probe selection before flashing.")

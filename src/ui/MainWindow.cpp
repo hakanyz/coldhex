@@ -1336,6 +1336,7 @@ void MainWindow::onEngineConnected(bool success, const QString& chipInfo) {
     updateUiState();
     if (success) {
         m_connectedProbe = m_probeSelector->selector();
+        m_probeSelector->keepSelected();
         m_targetCheckTimer->start();
         ui->statusBar->showMessage(QString("Target answered at %1 kHz (chip: %2, as selected)").arg(speedKhz()).arg(chipInfo));
         // The wires work and the target answered. The chip name is the user's selection: nothing here
