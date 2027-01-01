@@ -407,6 +407,16 @@ ChipMemoryMap NativeEngine::queryMemoryMap(const QString& chipName, const QStrin
     return map;
 }
 
+QString NativeEngine::coreName(const QString& chipName, const QString& chipDescriptionPath) {
+    if (chipName.startsWith("Cortex-M", Qt::CaseInsensitive)) return chipName;
+    const std::optional<DatabaseChip> chip = m_memoryMaps.find(chipName, chipDescriptionPath);
+    const QString core = chip ? chip->core : QString();
+    if (core == "armv6m") return "Cortex-M0";
+    if (core == "armv7m") return "Cortex-M3";
+    if (core == "armv8m") return "Cortex-M33";
+    return "Cortex-M4";
+}
+
 void NativeEngine::requestChipList() {
     QMetaObject::invokeMethod(m_worker, [this]() {
         QList<ChipEntry> chips;

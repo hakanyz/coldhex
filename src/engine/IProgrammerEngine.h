@@ -57,6 +57,8 @@ public:
     virtual void configureTarget(const TargetSettings& settings) = 0;
     // Memory layout of the configured chip (empty map when unknown). May run a short command.
     virtual ChipMemoryMap queryMemoryMap(const QString& chipName, const QString& chipDescriptionPath) = 0;
+    // The core of a chip in the words of SEGGER's software, for example "Cortex-M4".
+    virtual QString coreName(const QString&, const QString&) { return QStringLiteral("Cortex-M4"); }
     virtual bool connectTarget(const QString& chipName, uint32_t speedKhz, const QString& probeId = QString()) = 0;
     virtual void disconnectTarget() = 0;
     virtual bool isConnected() const = 0;

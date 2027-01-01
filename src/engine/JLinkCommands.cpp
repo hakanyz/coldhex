@@ -34,15 +34,16 @@ QString serialOf(const QString& selector) {
     return serial;
 }
 
-QStringList arguments(const TargetSettings& target, const QString& scriptFile) {
-    QStringList args = {"-NoGui", "1",
-                        "-device", target.chipName,
-                        "-if", "SWD"};
+QStringList baseArguments(const TargetSettings& target, const QString& device) {
+    QStringList args = {"-NoGui", "1", "-device", device, "-if", "SWD"};
     if (target.speedKhz > 0) args << "-speed" << QString::number(target.speedKhz);
     const QString serial = serialOf(target.probeId);
     if (!serial.isEmpty()) args << "-SelectEmuBySN" << serial;
-    args << "-autoconnect" << "1" << "-ExitOnError" << "1" << "-CommanderScript" << scriptFile;
-    return args;
+    return args << "-autoconnect" << "1" << "-ExitOnError" << "1";
+}
+
+QStringList arguments(const TargetSettings& target, const QString& device, const QString& scriptFile) {
+    return baseArguments(target, device) << "-CommanderScript" << scriptFile;
 }
 
 namespace {

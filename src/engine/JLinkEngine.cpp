@@ -1,7 +1,10 @@
 #include "JLinkEngine.h"
 #include "JLinkCommands.h"
+#include "JLinkProbe.h"
 #include "core/HexParser.h"
+#include "native/ReadProtection.h"
 #include <algorithm>
+#include <memory>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
@@ -15,6 +18,23 @@ namespace {
 constexpr uint64_t kReadChunk = 64 * 1024;
 // How often the parts a failed read did not finish are read again.
 constexpr int kReadRetries = 2;
+
+const char* const kLocked = "The chip is locked (read protection level 1): its flash cannot be read or written. "
+                            "Unlock removes the protection and erases the whole flash.";
+
+// Throws when the J-Link does not read the same twice from the debug logic, whose content is known.
+// A bad wire gives shifted data without any error, and SEGGER's software may then take an open chip
+// for a locked one and erase it.
+void checkWires(JLinkProbe& probe) {
+    uint32_t first[8] = {}, second[8] = {};
+    probe.readMemory(0xE00FF000, first, 8);
+    probe.readMemory(0xE00FF000, second, 8);
+    const uint32_t cpuId = probe.readWord(0xE000ED00);
+    if (!std::equal(std::begin(first), std::end(first), second) || (cpuId >> 24) != 0x41) {
+        throw native::ProbeError(native::ProbeError::Kind::Protocol,
+                                 "the J-Link reads wrong data from the chip. Check the cables, above all GND, or lower the speed");
+    }
+}
 
 // Lines of the Commander output worth showing in the console after a successful run.
 bool isInteresting(const QString& line) {
@@ -48,6 +68,7 @@ JLinkEngine::JLinkEngine(const QString& commanderPath, IProgrammerEngine* chipDa
 
 JLinkEngine::~JLinkEngine() {
     stopPing();
+    if (m_job) m_job->wait();
     if (m_process->state() != QProcess::NotRunning) {
         m_process->kill();
         m_process->waitForFinished(1000);
@@ -59,6 +80,7 @@ void JLinkEngine::configureTarget(const TargetSettings& settings) {
                                || settings.probeId != m_target.probeId
                                || settings.connectUnderReset != m_target.connectUnderReset;
     m_target = settings;
+    if (targetChanged) m_level = -1;
 
     if (targetChanged && m_connected && !isBusy()) {
         stopPing();
@@ -104,7 +126,9 @@ bool JLinkEngine::run(const QString& script, State state, const QString& action)
     m_cancelRequested = false;
     m_action = action;
 
-    const QStringList args = JLinkCommands::arguments(m_target, scriptFile);
+    // Only these two need to know the chip; see JLinkCommands::arguments().
+    const bool needsChip = state == State::Erasing || state == State::Programming;
+    const QStringList args = JLinkCommands::arguments(m_target, needsChip ? m_target.chipName : m_core, scriptFile);
     emit operationStarted(action);
     emit logMessage(QString("[CMD] %1 %2").arg(m_commander, args.join(' ')), EngineLogLevel::Debug);
     m_process->start(m_commander, args);
@@ -128,6 +152,8 @@ bool JLinkEngine::connectTarget(const QString& chipName, uint32_t speedKhz, cons
         ram = region->start;
     }
     m_ramAddress = ram;
+    m_level = -1;
+    m_core = m_chipData->coreName(chipName, m_target.chipDescriptionPath);
     if (m_target.connectUnderReset) {
         emit logMessage("Connect under reset is not supported with the J-Link engine yet and is ignored.",
                         EngineLogLevel::Warning);
@@ -157,7 +183,7 @@ void JLinkEngine::checkTargetConnection() {
     file.close();
 
     m_pingIgnoreResult = false;
-    m_pingProcess->start(m_commander, JLinkCommands::arguments(m_target, scriptFile));
+    m_pingProcess->start(m_commander, JLinkCommands::arguments(m_target, m_core, scriptFile));
 }
 
 void JLinkEngine::stopPing() {
@@ -178,27 +204,109 @@ void JLinkEngine::eraseTarget(bool) {
         QTimer::singleShot(0, this, [this]() { emit operationFinished(false, "Flash size unknown."); });
         return;
     }
-    m_logProgress.reset(true, flash->size);
-    run(JLinkCommands::eraseScript(flash->start, flash->end()), State::Erasing, "Erasing target chip (Chip Erase)...");
+    const QString action = "Erasing target chip (Chip Erase)...";
+    whenOpen(action, [this, action, start = flash->start, end = flash->end()]() {
+        m_logProgress.reset(true, end - start);
+        run(JLinkCommands::eraseScript(start, end), State::Erasing, action);
+    });
 }
 
-void JLinkEngine::unlockTarget() {
+void JLinkEngine::runJob(State state, const QString& action, const std::function<void(JLinkProbe&)>& work,
+                         const std::function<void(const QString& error)>& done) {
+    stopPing();
+    m_state = state;
+    m_action = action;
+    m_cancelRequested = false;
+    const QStringList arguments = JLinkCommands::baseArguments(m_target, m_core);
+    m_job = QThread::create([this, commander = m_commander, arguments, work, done]() {
+        QString error;
+        try {
+            JLinkProbe probe(commander, arguments);
+            work(probe);
+            probe.flush();
+        } catch (const std::exception& e) {
+            error = QString::fromUtf8(e.what());
+            if (error.isEmpty()) error = "unknown error";
+        }
+        QMetaObject::invokeMethod(this, [this, done, error]() {
+            m_job = nullptr;
+            done(error);
+        }, Qt::QueuedConnection);
+    });
+    connect(m_job, &QThread::finished, m_job, &QObject::deleteLater);
+    m_job->start();
+}
+
+void JLinkEngine::whenOpen(const QString& action, const std::function<void()>& next) {
+    const auto method = native::ReadProtection::forChip(m_target.chipName.toStdString());
+    auto level = std::make_shared<int>(-1);
+    runJob(State::Checking, action, [method, level](JLinkProbe& probe) {
+        checkWires(probe);
+        if (method && !method->worksWithoutCore()) *level = method->level(probe);
+    }, [this, action, next, level](const QString& error) {
+        m_level = *level;
+        m_state = State::Idle;
+        if (m_cancelRequested) {
+            m_cancelRequested = false;
+            emit logMessage("Operation cancelled by user.", EngineLogLevel::Warning);
+            emit operationFinished(false, "Operation cancelled.");
+            return;
+        }
+        if (error.isEmpty() && *level <= 0) {
+            next();
+            return;
+        }
+        conclude(State::Checking, false, error.isEmpty() ? QString(kLocked) : error, {});
+    });
+}
+
+bool JLinkEngine::mayRead(const QString& action) {
+    if (m_level <= 0) return true;
+    emit logMessage(kLocked, EngineLogLevel::Error);
+    QTimer::singleShot(0, this, [this, action]() { emit operationFinished(false, action + " failed."); });
+    return false;
+}
+
+void JLinkEngine::unlockTarget() { changeProtection(false); }
+void JLinkEngine::lockTarget() { changeProtection(true); }
+
+void JLinkEngine::changeProtection(bool lock) {
     if (isBusy()) return;
 
-    // The unlock recipes of ColdHex need direct access to the chip, which the Commander does not give.
-    emit logMessage("Unlock is not available through the SEGGER J-Link engine yet.", EngineLogLevel::Error);
-    QTimer::singleShot(0, this, [this]() { emit operationFinished(false, "Unlock not supported by this engine."); });
+    const auto method = native::ReadProtection::forChip(m_target.chipName.toStdString());
+    if (!method || method->worksWithoutCore()) {
+        const QString reason = QString("No way to %1 %2 with a J-Link is known yet.").arg(lock ? "lock" : "unlock", m_target.chipName);
+        emit logMessage(reason, EngineLogLevel::Error);
+        QTimer::singleShot(0, this, [this, reason]() { emit operationFinished(false, reason); });
+        return;
+    }
+    m_core = m_chipData->coreName(m_target.chipName, m_target.chipDescriptionPath);
+    const QString action = lock ? "Setting read-out protection level 1..." : "Removing read-out protection (the flash will be erased)...";
+    emit operationStarted(action);
+    auto changed = std::make_shared<bool>(false);
+    runJob(State::Protecting, action, [method, lock, changed](JLinkProbe& probe) {
+        checkWires(probe);
+        *changed = lock ? method->lock(probe) : method->unlock(probe);
+        probe.flush();
+        probe.resetAndRun();
+    }, [this, lock, changed](const QString& error) {
+        m_state = State::Idle;
+        if (error.isEmpty()) {
+            m_level = lock ? 1 : 0;
+            emit logMessage(!*changed ? QString(lock ? "The chip is already read-protected; nothing was changed." : "The chip is not read-protected.")
+                                      : QString(lock ? "Read protection level 1 is set. Disconnect the power of the board for a moment; the flash "
+                                                       "cannot be read afterwards."
+                                                     : "Unlocked. Disconnect the power of the board for a moment, then connect again."),
+                            EngineLogLevel::Info);
+        } else {
+            m_level = -1;
+        }
+        conclude(State::Protecting, error.isEmpty(), error, {});
+    });
 }
 
-// The SEGGER engine has no Lock or Unlock: it stays silent, and the window decides.
+// What can be locked is known to ColdHex's own engine, which is asked instead.
 void JLinkEngine::requestCapabilities(const QString&) {}
-
-void JLinkEngine::lockTarget() {
-    if (isBusy()) return;
-
-    emit logMessage("Lock is not available through the SEGGER J-Link engine yet.", EngineLogLevel::Error);
-    QTimer::singleShot(0, this, [this]() { emit operationFinished(false, "Lock not supported by this engine."); });
-}
 
 void JLinkEngine::programFile(const QString& filePath, uint32_t baseAddress, bool) {
     if (isBusy()) return;
@@ -211,9 +319,11 @@ void JLinkEngine::programFile(const QString& filePath, uint32_t baseAddress, boo
         QTimer::singleShot(0, this, [this]() { emit operationFinished(false, "File type not supported."); });
         return;
     }
-    m_logProgress.reset(false, 0);
-    run(JLinkCommands::loadScript(filePath, suffix == "bin", baseAddress), State::Programming,
-        QString("Flashing: %1").arg(QFileInfo(filePath).fileName()));
+    const QString action = QString("Flashing: %1").arg(QFileInfo(filePath).fileName());
+    whenOpen(action, [this, action, filePath, baseAddress, isBinary = suffix == "bin"]() {
+        m_logProgress.reset(false, 0);
+        run(JLinkCommands::loadScript(filePath, isBinary, baseAddress), State::Programming, action);
+    });
 }
 
 void JLinkEngine::verifyFile(const QString& filePath, uint32_t baseAddress) {
@@ -236,6 +346,8 @@ void JLinkEngine::verifyFile(const QString& filePath, uint32_t baseAddress) {
         QTimer::singleShot(0, this, [this, reason]() { emit operationFinished(false, reason); });
         return;
     }
+
+    if (!mayRead(QString("Verifying: %1").arg(QFileInfo(filePath).fileName()))) return;
 
     // The Commander's own compare command shows no progress and no address of a difference. So the
     // chip is read in pieces, like a read, and compared here with what the image says.
@@ -261,10 +373,13 @@ void JLinkEngine::startReadingParts(uint64_t address, uint64_t byteCount, State 
 void JLinkEngine::readMemory(uint64_t address, uint64_t byteCount, const QString& outputFile) {
     if (isBusy() || byteCount == 0) return;
 
+    const QString action = QString("Reading %1 bytes from 0x%2").arg(byteCount).arg(address, 8, 16, QLatin1Char('0'));
+    const MemoryRegion* flash = m_chipData->queryMemoryMap(m_target.chipName, m_target.chipDescriptionPath).mainFlash();
+    const bool isFlash = !flash || (address < flash->end() && address + byteCount > flash->start);
+    if (isFlash && !mayRead(action)) return;  // RAM can be read on a locked chip too
     clearReadJob();
     m_readOutput = outputFile;
-    startReadingParts(address, byteCount, State::Reading,
-                      QString("Reading %1 bytes from 0x%2").arg(byteCount).arg(address, 8, 16, QLatin1Char('0')));
+    startReadingParts(address, byteCount, State::Reading, action);
 }
 
 void JLinkEngine::resetTarget(bool halt) {
@@ -276,6 +391,8 @@ void JLinkEngine::cancelCurrentOperation() {
     if (m_process->state() != QProcess::NotRunning) {
         m_cancelRequested = true;
         m_process->kill();
+    } else if (m_state == State::Checking) {
+        m_cancelRequested = true;  // the check takes a second or two; nothing is started after it
     }
 }
 
@@ -463,20 +580,35 @@ void JLinkEngine::onFinished(int exitCode, QProcess::ExitStatus exitStatus) {
                         EngineLogLevel::Warning);
     }
 
+    // A locked chip answers too. Ask for the protection before anybody works with the chip.
+    const auto method = native::ReadProtection::forChip(m_target.chipName.toStdString());
+    if (done == State::Connecting && outcome.ok && method && !method->worksWithoutCore()) {
+        auto level = std::make_shared<int>(-1);
+        runJob(State::Connecting, m_action, [method, level](JLinkProbe& probe) { *level = method->level(probe); },
+               [this, level](const QString&) {  // an error here most likely means another chip than the selected one
+            m_state = State::Idle;
+            m_level = *level;
+            conclude(State::Connecting, true, {}, {});
+            if (*level >= 0) emit protectionDetected(*level);
+        });
+        return;
+    }
+    conclude(done, outcome.ok, outcome.error, advice);
+}
+
+void JLinkEngine::conclude(State done, bool ok, const QString& error, const QString& advice) {
     if (done == State::Connecting) {
-        m_connected = outcome.ok;
-        emit connected(outcome.ok, outcome.ok ? m_target.chipName : advice);
-    } else if (!outcome.ok && m_connected) {
+        m_connected = ok;
+        emit connected(ok, ok ? m_target.chipName : advice);
+    } else if (!ok && m_connected && done != State::Checking && done != State::Protecting) {
         m_connected = false;
         emit disconnected();
     }
 
-    const QString message = outcome.ok
-        ? QString("%1 completed successfully.").arg(m_action)
-        : QString("%1 failed (%2).").arg(m_action, outcome.error);
-    emit progressChanged(outcome.ok ? 100 : 0, message);
-    emit logMessage(message, outcome.ok ? EngineLogLevel::Success : EngineLogLevel::Error);
-    emit operationFinished(outcome.ok, message);
+    const QString message = ok ? QString("%1 completed successfully.").arg(m_action) : QString("%1 failed (%2).").arg(m_action, error);
+    emit progressChanged(ok ? 100 : 0, message);
+    emit logMessage(message, ok ? EngineLogLevel::Success : EngineLogLevel::Error);
+    emit operationFinished(ok, message);
 }
 
 void JLinkEngine::onPingFinished(int exitCode, QProcess::ExitStatus exitStatus) {

@@ -5,7 +5,10 @@
 #include <QProcess>
 #include <QStringList>
 #include <QTemporaryDir>
+#include <QThread>
+#include <functional>
 
+class JLinkProbe;
 class QTimer;
 
 // Drives SEGGER's J-Link Commander (see JLinkCommands.h). Every command is one run of the
@@ -52,10 +55,20 @@ private slots:
     void onPingFinished(int exitCode, QProcess::ExitStatus exitStatus);
 
 private:
-    enum class State { Idle, Connecting, Erasing, Programming, Verifying, Reading, Resetting };
+    enum class State { Idle, Connecting, Checking, Erasing, Programming, Verifying, Reading, Resetting, Protecting };
 
     // Writes the script, starts the Commander and reports the start.
     bool run(const QString& script, State state, const QString& action);
+    // Runs ColdHex's own code with the J-Link as its probe, in a thread of its own. `done` is called
+    // in this thread afterwards; `error` is empty after a success.
+    void runJob(State state, const QString& action, const std::function<void(JLinkProbe&)>& work,
+                const std::function<void(const QString& error)>& done);
+    // Calls `next` when the wires are good and the chip is not locked; otherwise says why not.
+    void whenOpen(const QString& action, const std::function<void()>& next);
+    void changeProtection(bool lock);
+    // False, after telling the user, when the chip was found locked.
+    bool mayRead(const QString& action);
+    void conclude(State done, bool ok, const QString& error, const QString& advice);
     void stopPing();
     bool joinReadParts(QString* error);
     void clearReadJob();
@@ -73,6 +86,9 @@ private:
     TargetSettings m_target;
     State m_state = State::Idle;
     bool m_connected = false;
+    int m_level = -1;  // read-out protection of the connected chip, -1 = not known
+    QString m_core = "Cortex-M4";
+    QThread* m_job = nullptr;
     bool m_cancelRequested = false;
     bool m_pingIgnoreResult = false;
     uint64_t m_ramAddress = 0x20000000;
