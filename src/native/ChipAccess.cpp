@@ -40,6 +40,39 @@ ChipAccess ChipAccess::forChip(const std::string& chipName, const std::string& c
         access.beforeRestart.push_back({0x50004010, 0x00000F00, 0});  // STCON.SWCON: start from flash
         access.beforeRestart.push_back({0x50004408, 0xFFFFFFFF, 1});  // RSTCLR: forget the last reset, or it starts as after power-on
         access.readyWhenNotZero = 0x50004000;                         // the ID of the system control unit
+    } else if (is({"MSPM0", "MSPS"})) {
+        // DPREC0 of the power port: stay awake (FORCEACTIVE, INHIBITSLEEP) while a debugger is there.
+        access.openPorts.push_back({4, 0x00, 0x00180008});
+        access.closePorts.push_back({4, 0x00, 0x00080000});
+        access.mayStayInBootProgram = true;
+    } else if (is({"MCXN"})) {
+        access.mailboxPort = 2;
+        access.bootMilliseconds = is({"MCXN23"}) ? 100 : 1000;
+    } else if (is({"MCXA"})) {
+        access.mailboxPort = 1;
+        access.bootMilliseconds = 100;
+    } else if (is({"LPC55S"})) {
+        access.mailboxPort = 2;
+        access.bootMilliseconds = 30;
+    } else if (is({"MIMXRT5", "MIMXRT6", "MIMXRT7"})) {
+        access.mailboxPort = 2;
+        access.bootMilliseconds = 100;
+    } else if (is({"RW61"})) {
+        access.mailboxPort = 3;
+        access.bootMilliseconds = 100;
+    } else if (is({"MIMXRT1"})) {
+        access.bootMilliseconds = 100;
+    } else if (is({"MEC172"})) {
+        access.bootMilliseconds = 100;
+    } else if (is({"SF32LB52"})) {
+        access.bootMilliseconds = 500;
+    } else if (is({"VA416"})) {
+        access.bootMilliseconds = 100;
+        access.afterConnect.push_back({0x40010010, 0xFFFFFFFF, 1});           // ROM protection off: the code RAM can be written
+        access.afterConnect.push_back({0x400210C0, 0xFFFFFFFF, 0x1ACCE551});  // the key of the watchdog
+        access.afterConnect.push_back({0x40021008, 0xFFFFFFFF, 0});           // and the watchdog off
+    } else if (is({"T32C"})) {
+        access.afterConnect.push_back({0x5000005C, 1u << 22, 0});  // keep the debug logic powered in sleep
     } else if (is({"LPC802", "LPC804"})) {
         access.resetPin = ChipAccess::ResetPin::Pulse;
         access.stopAtProgramOf = 0;

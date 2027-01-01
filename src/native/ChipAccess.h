@@ -40,6 +40,28 @@ struct ChipAccess {
     std::vector<Change> afterConnect;   // once the chip can be reached
     std::vector<Change> beforeRestart;  // each time before it is restarted through the debug port
 
+    // Registers of an access port itself, for chips that have to be woken or opened before their
+    // memory can be reached. Written right after the connection, and at its end.
+    struct PortWrite {
+        uint8_t port;
+        uint8_t address;
+        uint32_t value;
+    };
+    std::vector<PortWrite> openPorts;
+    std::vector<PortWrite> closePorts;
+
+    // NXP: after a reset the boot program closes the way to the core until a debugger asks for it
+    // at this port, the "debug mailbox".
+    std::optional<uint8_t> mailboxPort;
+
+    // The boot program does not let the chip be stopped at a certain place after a restart. It is
+    // stopped wherever it is after this many milliseconds, which is enough for working with the flash.
+    std::optional<int> bootMilliseconds;
+
+    // TI MSPM0: a chip that was empty at power-on goes back to its boot program at every restart,
+    // also when it has a program by now.
+    bool mayStayInBootProgram = false;
+
     // After a restart the boot program keeps the debugger out for a moment. This register reads as 0
     // until it is done.
     std::optional<uint32_t> readyWhenNotZero;

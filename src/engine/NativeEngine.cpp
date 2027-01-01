@@ -387,9 +387,8 @@ bool NativeEngine::canServe(const QString& chipName, const QString& core, int ac
     // These need steps of their own to connect or to restart, such as switching on clocks, waking a
     // mailbox or working around a boot program. probe-rs knows them (its "vendor" folder).
     static const char* const special[] = {
-        "STM32N6", "GD32H7", "N32H7", "XMC1", "TLE98", "TLE99", "PSC3", "PSE8", "PIC32CM", "MEC172", "MIMXRT", "RW61", "LPC55S", "OL23", "MCX", "S32K3", "MKL82",
-        "RP2040", "RP235", "SF32", "CC13", "CC23", "CC26", "CC27", "MSPM0", "MSPS",
-        "MAX32690", "T32C", "VA416", "BS21", "ASR6601"};
+        "STM32N6", "GD32H7", "N32H7", "XMC1", "TLE98", "TLE99", "PSC3", "PSE8", "PIC32CM", "OL23", "S32K3", "MKL82",
+        "RP2040", "RP235", "CC13", "CC23", "CC26", "CC27", "MAX32690", "BS21", "ASR6601"};
     return std::none_of(std::begin(special), std::end(special),
                         [&](const char* prefix) { return chipName.startsWith(QLatin1String(prefix), Qt::CaseInsensitive); });
 }

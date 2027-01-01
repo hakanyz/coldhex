@@ -79,6 +79,10 @@ private:
     void leaveLockup();
     void requestSystemReset();
     void waitForBootProgram();
+    void writePorts(const std::vector<ChipAccess::PortWrite>& writes);
+    void openMailbox();
+    bool portIsOpen();
+    void stopAfterBootProgram();
     bool resetPinHoldsChip();
     void waitForRegisterTransfer();
     // Reads DHCSR, also while a restarting chip does not answer for a moment.

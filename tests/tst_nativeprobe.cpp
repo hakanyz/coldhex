@@ -112,6 +112,10 @@ public:
     std::map<std::pair<int, uint32_t>, uint32_t> others;  // what else was written: (port, address) -> value
     bool refuseOtherPorts = false;
     uint32_t stoppedAt = 0;  // by a breakpoint after a restart
+    int mailbox = -1;        // the boot program closes the way to the core at every restart
+    bool closed = false;
+    struct PortWrite { int ap; int address; uint32_t value; };
+    std::vector<PortWrite> portWrites;
     int pinPulls = 0;
 
     std::string name() const override { return "fake"; }
@@ -129,8 +133,15 @@ public:
     }
     uint32_t readDp(uint8_t) override { return 0x2BA01477; }
     void writeDp(uint8_t, uint32_t) override {}
-    uint32_t readAp(uint8_t, uint8_t) override { return 0; }
-    void writeAp(uint8_t, uint8_t, uint32_t) override {}
+    uint32_t readAp(uint8_t ap, uint8_t address) override {
+        if (ap == 0 && address == 0xFC) return 0x24770011;
+        if (ap == 0 && address == 0x00) return closed ? 0 : 1u << 6;
+        return 0;
+    }
+    void writeAp(uint8_t ap, uint8_t address, uint32_t value) override {
+        portWrites.push_back({ap, address, value});
+        if (ap == mailbox && address == 0x04 && value == 7) closed = false;
+    }
     void writeHalfword(uint32_t, uint16_t) override {}
     void useMemoryPort(const MemoryPort& wanted) override { port = wanted; }
     void readMemory(uint32_t address, uint32_t* words, size_t) override {
@@ -139,7 +150,7 @@ public:
         else if (address == 0xE000EDFC) *words = demcr;
         else if (address == 0xE000EDF0) {
             if (pinWired && pinLow) resetSeen = true;
-            *words = (debugOn ? 1u : 0u) | (halted ? 1u << 17 : 0u) | (resetSeen ? 1u << 25 : 0u);
+            *words = (debugOn ? 1u : 0u) | 1u << 16 | (halted ? 1u << 17 : 0u) | (resetSeen ? 1u << 25 : 0u);
             resetSeen = false;
         } else *words = others[{port.number, address}];
     }
@@ -156,11 +167,14 @@ public:
 
 private:
     void checkPort() const {
+        if (closed) throw ProbeError(ProbeError::Kind::Fault, "closed");
         if (refuseOtherPorts && port.number != 0) throw ProbeError(ProbeError::Kind::Fault, "no such port");
     }
     void restart() {
         ++restarts;
         resetSeen = true;
+        closed = mailbox >= 0;
+        if (closed) debugOn = halted = false;
         halted = debugOn && (demcr & 1) != 0;  // the catch needs debugging switched on
         const uint32_t breakpoint = others[{0, 0xE0002008}];
         if (!halted && debugOn && others[{0, 0xE0002000}] == 3 && (breakpoint & 1)) {
@@ -492,6 +506,43 @@ private slots:
         ArmTarget samTarget(sam, ChipAccess::forChip("ATSAMD21G18A", "armv6m", 0));
         samTarget.connect(ConnectMode::Normal);
         QCOMPARE(sam.others[at(0x41002100)], 0x200u);  // lets the core go
+    }
+
+    void asksAnNxpBootProgramToOpenTheDoor() {
+        FakeChipProbe probe;
+        probe.mailbox = 2;
+        ArmTarget target(probe, ChipAccess::forChip("LPC55S69JBD100", "armv8m", 0));
+        target.connect(ConnectMode::Normal);
+        QVERIFY(probe.portWrites.empty());  // the door is open: asking would stop the program
+        target.resetAndHalt();
+        QVERIFY(target.isHalted());
+        QCOMPARE(int(probe.portWrites.size()), 2);
+        QCOMPARE(probe.portWrites[0].ap, 2);
+        QCOMPARE(probe.portWrites[0].value, 0x21u);
+        QCOMPARE(probe.portWrites[1].value, 7u);
+
+        FakeChipProbe locked;  // nobody answers
+        locked.mailbox = 9;
+        locked.closed = true;
+        ArmTarget other(locked, ChipAccess::forChip("LPC55S69JBD100", "armv8m", 0));
+        QVERIFY_EXCEPTION_THROWN(other.connect(ConnectMode::Normal), ProbeError);
+    }
+
+    void keepsAnMspm0Awake() {
+        FakeChipProbe probe;
+        {
+            ArmTarget target(probe, ChipAccess::forChip("MSPM0G3507", "armv6m", 0));
+            target.connect(ConnectMode::Normal);
+            QCOMPARE(probe.portWrites.back().ap, 4);
+            QCOMPARE(probe.portWrites.back().value, 0x00180008u);
+            // The chip comes back in its boot program although it has a program of its own.
+            probe.others[std::make_pair(0, 4u)] = 0x00000201;
+            target.reset();
+            QCOMPARE(probe.others[std::make_pair(0, 0x400B0300u)], 4u);
+            QCOMPARE(probe.others[std::make_pair(0, 0x400B0304u)], 0xE4000001u);
+            QVERIFY(!target.isHalted());
+        }
+        QCOMPARE(probe.portWrites.back().value, 0x00080000u);  // may sleep again
     }
 
     void leavesTheResetPinOfNordicChipsAlone() {

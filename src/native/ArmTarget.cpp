@@ -34,6 +34,12 @@ constexpr uint32_t FP_COMP0 = 0xE0002008;  // its first breakpoint
 constexpr uint32_t FP_ON = 3;
 constexpr uint32_t FP_OFF = 2;
 
+constexpr uint8_t AP_CSW = 0x00;
+constexpr uint8_t AP_IDR = 0xFC;
+constexpr uint32_t CSW_DEVICE_EN = 1u << 6;  // the chip lets the debugger through this port
+constexpr int PRIMASK = 20;                  // and CONTROL, in one register of the debug interface
+constexpr int MSPLIM = 28;                   // ARMv8-M: the limit of the stack
+
 constexpr milliseconds kHaltTimeout{1000};
 constexpr milliseconds kResetSettle{10};
 
@@ -146,6 +152,7 @@ void ArmTarget::disconnect() {
         if (!m_leaveAsIs) {
             m_probe.writeWord(DHCSR, DHCSR_KEY);
             keepAwake(false);
+            writePorts(m_access.closePorts);
         }
     } catch (const ProbeError&) {
         // The chip no longer answers. The probe still has to be released.
@@ -156,6 +163,13 @@ void ArmTarget::disconnect() {
 void ArmTarget::attach() {
     m_probe.attach();
     m_connected = true;
+    if (!m_access.openPorts.empty()) {
+        writePorts(m_access.openPorts);
+        // The way to the core needs a moment to wake up.
+        const auto end = Clock::now() + milliseconds(50);
+        while (m_probe.readAp(m_access.port.number, AP_IDR) == 0 && Clock::now() < end) std::this_thread::sleep_for(milliseconds(1));
+    }
+    if (m_access.mailboxPort) openMailbox();
     keepAwake(true);
     m_probe.useMemoryPort(m_access.port);
     apply(m_access.afterConnect);
@@ -201,6 +215,66 @@ void ArmTarget::waitForBootProgram() {
         if (Clock::now() > end) throw ProbeError(ProbeError::Kind::Timeout, "the boot program of the chip did not finish");
         std::this_thread::sleep_for(milliseconds(1));
     }
+}
+
+void ArmTarget::writePorts(const std::vector<ChipAccess::PortWrite>& writes) {
+    for (const ChipAccess::PortWrite& w : writes) m_probe.writeAp(w.port, w.address, w.value);
+}
+
+bool ArmTarget::portIsOpen() {
+    return (m_probe.readAp(m_access.port.number, AP_CSW) & CSW_DEVICE_EN) != 0;
+}
+
+// Asks the boot program of an NXP chip for a debug session (see "Debug mailbox" in the reference
+// manuals of LPC55S6x, MCX A and MCX N). Not done without need: it would stop the program.
+void ArmTarget::openMailbox() {
+    constexpr uint8_t CSW = 0x00, REQUEST = 0x04, RETURN = 0x08;
+    constexpr uint32_t kResync = 0x21, kStartSession = 0x07;
+    if (portIsOpen()) return;
+    const uint8_t port = *m_access.mailboxPort;
+    const auto waitForZero = [&](uint8_t address) {
+        const auto end = Clock::now() + kHaltTimeout;
+        while ((m_probe.readAp(port, address) & 0xFFFF) != 0) {
+            if (Clock::now() > end) throw ProbeError(ProbeError::Kind::Timeout, "the boot program of the chip does not answer the debugger");
+            std::this_thread::sleep_for(milliseconds(10));
+        }
+    };
+    m_probe.writeAp(port, CSW, kResync);
+    std::this_thread::sleep_for(milliseconds(30));
+    waitForZero(CSW);
+    m_probe.writeAp(port, REQUEST, kStartSession);
+    std::this_thread::sleep_for(milliseconds(30));
+    waitForZero(RETURN);
+    const auto end = Clock::now() + kHaltTimeout;
+    while (!portIsOpen()) {
+        if (Clock::now() > end) throw ProbeError(ProbeError::Kind::Protected, "the chip does not let the debugger reach its core; it may be locked");
+        std::this_thread::sleep_for(milliseconds(10));
+    }
+}
+
+// For chips whose boot program closes the debug port or ignores the usual ways to stop.
+void ArmTarget::stopAfterBootProgram() {
+    std::this_thread::sleep_for(milliseconds(*m_access.bootMilliseconds));
+    const auto end = Clock::now() + 2 * kHaltTimeout;
+    for (;;) {
+        try {
+            if (m_access.mailboxPort) openMailbox();
+            m_probe.writeWord(DHCSR, DHCSR_KEY | C_DEBUGEN | C_HALT);
+            if (m_probe.readWord(DHCSR) & S_HALT) break;
+        } catch (const ProbeError& error) {
+            if (error.kind() == ProbeError::Kind::Usb || Clock::now() > end) throw;
+            try {
+                attach();  // some chips lose the whole connection in a reset
+            } catch (const ProbeError& again) {
+                if (again.kind() == ProbeError::Kind::Usb) throw;
+            }
+        }
+        if (Clock::now() > end) throw ProbeError(ProbeError::Kind::Timeout, "the chip did not stop after the reset");
+        std::this_thread::sleep_for(milliseconds(10));
+    }
+    // The boot program may have left interrupts on and a limit for its own stack.
+    writeRegister(PRIMASK, 1);
+    if (m_access.port.trustZone) writeRegister(MSPLIM, 0);
 }
 
 void ArmTarget::armStop() {
@@ -356,10 +430,26 @@ void ArmTarget::reset() {
     disarmStop();
     changeCatches(0, VC_HARDERR);
     // A chip that is halted now would stay halted after the restart.
+    if (m_access.mayStayInBootProgram) {
+        resetAndHalt();
+        const uint32_t start = m_probe.readWord(4);
+        if (start != 0xFFFFFFFF && readRegister(15) != (start & ~1u)) {
+            m_probe.writeWord(0x400B0300, 4);  // SYSCTL.RESETLEVEL: leave the boot program
+            try {
+                m_probe.writeWord(0x400B0304, 0xE4000001);  // SYSCTL.RESETCMD
+            } catch (const ProbeError& error) {
+                if (error.kind() == ProbeError::Kind::Usb) throw;  // the chip restarts before it answers
+            }
+            std::this_thread::sleep_for(kResetSettle);
+        }
+        run();
+        return;
+    }
     run();
     apply(m_access.beforeRestart);
     m_probe.readWord(DHCSR);  // clears S_RESET_ST
     requestSystemReset();
+    if (m_access.bootMilliseconds) return;  // the way to the core may be closed now; the program runs
     const auto end = Clock::now() + kHaltTimeout;
     if ((readStatusPatiently(end) & S_RESET_ST) == 0) {
         throw ProbeError(ProbeError::Kind::Timeout, "the chip did not restart");
@@ -370,6 +460,11 @@ void ArmTarget::resetAndHalt() {
     m_leaveAsIs = false;
     enableDebug();
     apply(m_access.beforeRestart);
+    if (m_access.bootMilliseconds) {
+        requestSystemReset();
+        stopAfterBootProgram();
+        return;
+    }
     armStop();
     m_probe.readWord(DHCSR);  // clears S_RESET_ST
     requestSystemReset();
