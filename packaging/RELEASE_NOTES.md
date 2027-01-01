@@ -16,7 +16,7 @@ itself, in C++: smaller packages, no other program in the background, and the sa
 - Unlock for EFM32 and EFR32.
 
 ### Good to know
-- On real boards this version was tried with STM32F407 and Puya PY32E407. The new families follow the documentation of the chip
+- On a real board this version was tried with STM32F407 and an ST-Link. The new families follow the documentation of the chip
   makers and have only been tested with simulated chips. Reports, good or bad, are welcome in the issue tracker.
 - RP2040, RP2350, PSOC Control C3 and PSOC Edge need a CMSIS-DAP probe; an ST-Link cannot reach them.
 - J-Link probes have not been tried with this version.
