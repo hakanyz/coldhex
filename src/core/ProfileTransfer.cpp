@@ -108,6 +108,7 @@ QString readProfile(const QJsonObject& o, const QString& baseDir, Profile& p) {
 
     if (!(err = flag("eraseBeforeFlash", p.eraseBeforeFlash)).isEmpty()) return err;
     if (!(err = flag("verifyAfterFlash", p.verifyAfterFlash)).isEmpty()) return err;
+    if (!(err = flag("lockAfterFlash", p.lockAfterFlash)).isEmpty()) return err;
     if (!(err = flag("resetAfterFlash", p.resetAfterFlash)).isEmpty()) return err;
     if (!(err = flag("connectUnderReset", p.connectUnderReset)).isEmpty()) return err;
     return QString();
@@ -132,6 +133,7 @@ QByteArray ProfileTransfer::toJson(const QList<NamedProfile>& profiles, const QS
         o["firmware"] = firmwareToText(p.firmware);
         o["eraseBeforeFlash"] = p.eraseBeforeFlash;
         o["verifyAfterFlash"] = p.verifyAfterFlash;
+        o["lockAfterFlash"] = p.lockAfterFlash;
         o["resetAfterFlash"] = p.resetAfterFlash;
         o["connectUnderReset"] = p.connectUnderReset;
         array.append(o);

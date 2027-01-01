@@ -19,6 +19,7 @@ Profile sample() {
     p.eraseBeforeFlash = false;
     p.verifyAfterFlash = true;
     p.resetAfterFlash = false;
+    p.lockAfterFlash = true;
     p.connectUnderReset = true;
     return p;
 }
@@ -102,6 +103,7 @@ private slots:
         QCOMPARE(p.speedKhz, Profile().speedKhz);
         QVERIFY(p.firmware == FirmwareChoice::File2);
         QVERIFY(p.eraseBeforeFlash && p.verifyAfterFlash && p.resetAfterFlash);
+        QVERIFY(!p.lockAfterFlash);  // files of older versions do not know it
         QVERIFY(!p.connectUnderReset);
     }
 

@@ -27,5 +27,6 @@ struct TargetConfig {
     bool autoSpeedEnabled = true;
     bool eraseBeforeFlash = true;
     bool verifyAfterFlash = true;
+    bool lockAfterFlash = false;  // read-out protection level 1; always verifies first
     bool resetAfterFlash = true;
 };

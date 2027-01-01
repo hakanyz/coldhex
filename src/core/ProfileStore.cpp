@@ -51,6 +51,7 @@ bool ProfileStore::load(QSettings& settings, const QString& name, Profile& out) 
     p.firmware = choiceFromText(settings.value(keyFor(name, "firmware")).toString());
     p.eraseBeforeFlash = settings.value(keyFor(name, "eraseBeforeFlash"), p.eraseBeforeFlash).toBool();
     p.verifyAfterFlash = settings.value(keyFor(name, "verifyAfterFlash"), p.verifyAfterFlash).toBool();
+    p.lockAfterFlash = settings.value(keyFor(name, "lockAfterFlash"), p.lockAfterFlash).toBool();
     p.resetAfterFlash = settings.value(keyFor(name, "resetAfterFlash"), p.resetAfterFlash).toBool();
     p.connectUnderReset = settings.value(keyFor(name, "connectUnderReset"), p.connectUnderReset).toBool();
     out = p;
@@ -68,6 +69,7 @@ void ProfileStore::save(QSettings& settings, const QString& name, const Profile&
     settings.setValue(keyFor(name, "firmware"), choiceToText(p.firmware));
     settings.setValue(keyFor(name, "eraseBeforeFlash"), p.eraseBeforeFlash);
     settings.setValue(keyFor(name, "verifyAfterFlash"), p.verifyAfterFlash);
+    settings.setValue(keyFor(name, "lockAfterFlash"), p.lockAfterFlash);
     settings.setValue(keyFor(name, "resetAfterFlash"), p.resetAfterFlash);
     settings.setValue(keyFor(name, "connectUnderReset"), p.connectUnderReset);
     settings.sync();

@@ -18,6 +18,7 @@ constexpr uint32_t kPermanent = 0xCC;  // level 2: must never be written
 // Any value but the two above means level 1. It is a constant on purpose, so that no mistake in a
 // calculation can ever write level 2.
 constexpr uint32_t kLevel1 = 0x55;
+constexpr uint16_t kLockedOptionByte = 0xFF00;  // level 1 as an option byte with its complement
 static_assert(kLevel1 != kOpen && kLevel1 != kPermanent, "this must be level 1");
 
 constexpr std::chrono::seconds kEraseTimeout{60};  // removing the protection erases the whole flash
@@ -169,7 +170,25 @@ int ReadProtection::level(DebugProbe& probe) const {
     return 0;
 }
 
-bool ReadProtection::lock(DebugProbe& probe) const { return change(probe, true); }
+bool ReadProtection::lock(DebugProbe& probe) const {
+    // Already done, but the chip was not switched off since. An erased option byte, which locks an
+    // Artery chip, proves too little here: another chip than the selected one may look the same.
+    if (!m_artery && hasLockedOptionByte(probe)) return false;
+    return change(probe, true);
+}
+
+// The STM32F0 and F3 load their option bytes only at the next power-on. Until then the register
+// shows the old state, and only the option byte itself tells. Nothing but the value that lock()
+// writes counts.
+bool ReadProtection::hasLockedOptionByte(DebugProbe& probe) const {
+    if (m_kind != Kind::OptionBytes) return false;
+    return (probe.readWord(m_optionBytes) & 0xFFFF) == (m_artery ? 0xFFFFu : kLockedOptionByte);
+}
+
+bool ReadProtection::isLocked(DebugProbe& probe) const {
+    return level(probe) >= 1 || hasLockedOptionByte(probe);
+}
+
 bool ReadProtection::unlock(DebugProbe& probe) const { return change(probe, false); }
 
 bool ReadProtection::change(DebugProbe& probe, bool wantLock) const {
@@ -293,7 +312,7 @@ bool ReadProtection::changeOptionBytes(DebugProbe& probe, bool wantLock) const {
     probe.writeWord(control, old | PROGRAM);
     if (wantLock) {
         // STM32: 0x00 is level 1 on every family here. Artery: an erased value means "protected".
-        block[0] = m_artery ? 0xFFFF : 0xFF00;
+        block[0] = m_artery ? 0xFFFF : kLockedOptionByte;
         for (size_t i = 0; i < block.size(); ++i) {
             if (block[i] == 0xFFFF) continue;  // what an erased halfword holds anyway
             probe.writeHalfword(m_optionBytes + uint32_t(2 * i), block[i]);

@@ -95,6 +95,8 @@ signals:
     // After a connection: the read-out protection of the chip, 0 = off, 1 or 2. Not sent when
     // the level cannot be read for this chip.
     void protectionDetected(int level);
+    // Right before operationFinished(false, ..): the chip is locked, so trying again cannot help.
+    void refusedAsLocked();
     void capabilitiesReady(const QString& chipName, bool canLock, bool canUnlock);
     void disconnected();
     void operationStarted(const QString& actionName);

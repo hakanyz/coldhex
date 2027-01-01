@@ -13,6 +13,7 @@ enum class CoordinatorStep {
     FlashingSlot2,
     VerifyingSlot1,
     VerifyingSlot2,
+    Locking,
     Resetting
 };
 
@@ -49,6 +50,7 @@ private slots:
 
 private:
     bool checkRequest();
+    void failSequence(const QString& message);
     void executeNextStep();
     void handleStepFailure(const QString& errorMsg);
     bool stepDownSpeed();
@@ -62,6 +64,7 @@ private:
     QVector<CoordinatorStep> m_plannedSteps;
     int m_currentStepIndex = 0;
     bool m_verifyOnly = false;
+    bool m_chipIsLocked = false;  // the engine refused a command because of the protection
 
     const QVector<uint32_t> m_speedFallbackTable = {10000, 4000, 2000, 1000, 500, 100};
 };

@@ -121,6 +121,8 @@ set(SOURCES
     src/ui/ConsoleDock.cpp
     src/ui/OperationStatus.h
     src/ui/OperationStatus.cpp
+    src/ui/ProgramOptions.h
+    src/ui/ProgramOptions.cpp
     src/ui/ChipSelector.h
     src/ui/ChipSelector.cpp
     src/ui/ProbeSelector.h
@@ -527,4 +529,13 @@ if(COLDHEX_BUILD_TESTS)
     target_include_directories(tst_operationstatus PRIVATE src tests)
     target_link_libraries(tst_operationstatus PRIVATE Qt6::Widgets Qt6::Test)
     add_test(NAME tst_operationstatus COMMAND tst_operationstatus)
+
+    add_executable(tst_programoptions
+        tests/tst_programoptions.cpp
+        src/ui/ProgramOptions.cpp
+        src/ui/ProgramOptions.h
+    )
+    target_include_directories(tst_programoptions PRIVATE src)
+    target_link_libraries(tst_programoptions PRIVATE Qt6::Widgets Qt6::Test)
+    add_test(NAME tst_programoptions COMMAND tst_programoptions)
 endif()

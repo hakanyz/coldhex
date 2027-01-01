@@ -8,6 +8,7 @@ FlashCoordinator::FlashCoordinator(IProgrammerEngine* engine, QObject* parent)
                 this, &FlashCoordinator::onEngineOperationFinished);
         connect(m_engine, &IProgrammerEngine::progressChanged,
                 this, &FlashCoordinator::onEngineProgressChanged);
+        connect(m_engine, &IProgrammerEngine::refusedAsLocked, this, [this]() { m_chipIsLocked = true; });
     }
 }
 
@@ -57,6 +58,7 @@ void FlashCoordinator::startVerifySequence() {
     if (!checkRequest()) return;
 
     m_verifyOnly = true;
+    m_chipIsLocked = false;
     m_plannedSteps.clear();
     m_currentStepIndex = 0;
 
@@ -83,6 +85,7 @@ void FlashCoordinator::startVerifySequence() {
 void FlashCoordinator::startFlashSequence() {
     if (!checkRequest()) return;
     m_verifyOnly = false;
+    m_chipIsLocked = false;
 
     m_plannedSteps.clear();
     m_currentStepIndex = 0;
@@ -98,6 +101,9 @@ void FlashCoordinator::startFlashSequence() {
     }
     if (m_slot2.enabled && !m_slot2.filePath.isEmpty()) {
         m_plannedSteps.append(CoordinatorStep::FlashingSlot2);
+    }
+    if (m_config.lockAfterFlash) {
+        m_plannedSteps.append(CoordinatorStep::Locking);
     }
     if (m_config.resetAfterFlash) {
         m_plannedSteps.append(CoordinatorStep::Resetting);
@@ -125,7 +131,10 @@ void FlashCoordinator::executeNextStep() {
     if (m_currentStepIndex >= m_plannedSteps.size()) {
         m_currentStep = CoordinatorStep::Idle;
         emit totalProgressChanged(100);
-        emit sequenceFinished(true, m_verifyOnly ? "Target memory matches the selected files." : "All flashing and verification steps completed successfully!");
+        emit sequenceFinished(true, m_verifyOnly ? "Target memory matches the selected files."
+                                    : m_config.lockAfterFlash ? "The firmware was written and verified, and the chip is locked. "
+                                                              "Disconnect the power of the board for a moment: many chips run the program only after that."
+                                    : "All flashing and verification steps completed successfully!");
         return;
     }
 
@@ -146,12 +155,12 @@ void FlashCoordinator::executeNextStep() {
 
     case CoordinatorStep::FlashingSlot1:
         emit stepChanged(QString("Flashing %1").arg(m_slot1.label), current, total);
-        m_engine->programFile(m_slot1.filePath, m_slot1.startAddress, m_config.verifyAfterFlash);
+        m_engine->programFile(m_slot1.filePath, m_slot1.startAddress, m_config.verifyAfterFlash || m_config.lockAfterFlash);
         break;
 
     case CoordinatorStep::FlashingSlot2:
         emit stepChanged(QString("Flashing %1").arg(m_slot2.label), current, total);
-        m_engine->programFile(m_slot2.filePath, m_slot2.startAddress, m_config.verifyAfterFlash);
+        m_engine->programFile(m_slot2.filePath, m_slot2.startAddress, m_config.verifyAfterFlash || m_config.lockAfterFlash);
         break;
 
     case CoordinatorStep::VerifyingSlot1:
@@ -162,6 +171,11 @@ void FlashCoordinator::executeNextStep() {
     case CoordinatorStep::VerifyingSlot2:
         emit stepChanged(QString("Verifying %1").arg(m_slot2.label), current, total);
         m_engine->verifyFile(m_slot2.filePath, m_slot2.startAddress);
+        break;
+
+    case CoordinatorStep::Locking:
+        emit stepChanged("Locking the chip (read protection level 1)...", current, total);
+        m_engine->lockTarget();
         break;
 
     case CoordinatorStep::Resetting:
@@ -210,7 +224,8 @@ void FlashCoordinator::handleStepFailure(const QString& errorMsg) {
         return;
     }
 
-    if (m_config.autoSpeedEnabled && stepDownSpeed()) {
+    // Nothing was lost on the wires when the chip is locked: a lower speed cannot help.
+    if (!m_chipIsLocked && m_config.autoSpeedEnabled && stepDownSpeed()) {
         emit autoSpeedFallbackTriggered(m_config.speedKhz);
         // Resume from the failed step instead of restarting, so steps that already
         // succeeded (e.g. erase, Slot 1) are not repeated. The engine takes the speed
@@ -222,8 +237,21 @@ void FlashCoordinator::handleStepFailure(const QString& errorMsg) {
         return;
     }
 
+    failSequence(errorMsg);
+}
+
+void FlashCoordinator::failSequence(const QString& message) {
+    // Also true when the connection could not be made again after a failed Lock.
+    const bool notLocked = !m_verifyOnly && m_plannedSteps.value(m_currentStepIndex) == CoordinatorStep::Locking;
+    const bool alreadyLocked = m_chipIsLocked && !m_verifyOnly;
     m_currentStep = CoordinatorStep::Idle;
-    emit sequenceFinished(false, QString("Flashing step failed: %1").arg(errorMsg));
+    if (notLocked) {
+        emit sequenceFinished(false, QString("The firmware was written, but the chip is NOT locked: %1").arg(message));
+    } else if (alreadyLocked) {
+        emit sequenceFinished(false, "Nothing was written: the chip is already locked. Unlock it first (this erases its flash).");
+    } else {
+        emit sequenceFinished(false, QString("Flashing step failed: %1").arg(message));
+    }
 }
 
 bool FlashCoordinator::stepDownSpeed() {

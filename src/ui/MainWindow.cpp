@@ -11,6 +11,7 @@
 #include "ProfileTransferDialog.h"
 #include "core/ProfileTransfer.h"
 #include <QSaveFile>
+#include "ProgramOptions.h"
 #include "Theme.h"
 #include <QGroupBox>
 #include <QRadioButton>
@@ -101,6 +102,7 @@ MainWindow::MainWindow(QWidget *parent)
     setAcceptDrops(true);
 
     setupUiCustomizations();
+    setupProgramOptions();
     setupProfileBar();
     setupFileBadges();
     setupUpdates();
@@ -176,6 +178,7 @@ MainWindow::MainWindow(QWidget *parent)
     connect(m_capabilitiesTimer, &QTimer::timeout, this, &MainWindow::askCapabilities);
     connect(ui->comboModel, &QComboBox::currentTextChanged, this, [this]() {
         m_canLock = m_canUnlock = true;  // unknown until answered
+        m_programOptions->setLockAvailable(true, {});
         updateUiState();
         m_capabilitiesTimer->start();
     });
@@ -249,9 +252,7 @@ void MainWindow::restoreSettings() {
     m_probeSelector->restore(s.probe);
     setSpeedKhz(s.speedKhz);
 
-    ui->checkEraseBeforeFlash->setChecked(s.eraseBeforeFlash);
-    ui->checkVerifyAfterFlash->setChecked(s.verifyAfterFlash);
-    ui->checkResetAfterFlash->setChecked(s.resetAfterFlash);
+    m_programOptions->set(s.eraseBeforeFlash, s.verifyAfterFlash, s.lockAfterFlash, s.resetAfterFlash);
     ui->checkConnectUnderReset->setChecked(s.connectUnderReset);
     ui->editSlot1Path->setText(s.slot1Path);
     if (!s.slot1Address.isEmpty()) ui->editSlot1Address->setText(s.slot1Address);
@@ -274,9 +275,10 @@ void MainWindow::saveSettings() {
     s.slot1Address = ui->editSlot1Address->text();
     s.slot2Address = ui->editSlot2Address->text();
     s.customChipFiles = m_chipSelector->customChipFiles();
-    s.eraseBeforeFlash = ui->checkEraseBeforeFlash->isChecked();
-    s.verifyAfterFlash = ui->checkVerifyAfterFlash->isChecked();
-    s.resetAfterFlash = ui->checkResetAfterFlash->isChecked();
+    s.eraseBeforeFlash = m_programOptions->eraseFirst();
+    s.verifyAfterFlash = m_programOptions->verify();
+    s.lockAfterFlash = m_programOptions->lock();
+    s.resetAfterFlash = m_programOptions->resetAfterwards();
     s.connectUnderReset = ui->checkConnectUnderReset->isChecked();
     s.geometry = saveGeometry();
     s.windowState = saveState();
@@ -312,6 +314,13 @@ void MainWindow::setupUiCustomizations() {
     ui->menuView->addAction(toggleConsole);
 
     ui->statusBar->showMessage("Ready");
+}
+
+// The options also hang in the Target menu, next to Program, for use without the tool bar.
+void MainWindow::setupProgramOptions() {
+    m_programOptions = new ProgramOptions(ui->mainToolBar, ui->actionProgram, this);
+    m_programOptions->menu()->setTitle("Program Options");
+    ui->menuTarget->insertMenu(ui->actionVerify, m_programOptions->menu());
 }
 
 void MainWindow::setupToolBarWidgets() {
@@ -478,10 +487,8 @@ void MainWindow::setupProfileBar() {
     connect(ui->comboManufacturer, &QComboBox::currentTextChanged, this, changed);
     connect(ui->comboModel, &QComboBox::currentTextChanged, this, changed);
     connect(ui->comboSpeed, QOverload<int>::of(&QComboBox::currentIndexChanged), this, changed);
-    for (QCheckBox* check : {ui->checkEraseBeforeFlash, ui->checkVerifyAfterFlash,
-                             ui->checkResetAfterFlash, ui->checkConnectUnderReset}) {
-        connect(check, &QCheckBox::toggled, this, changed);
-    }
+    connect(m_programOptions, &ProgramOptions::changed, this, changed);
+    connect(ui->checkConnectUnderReset, &QCheckBox::toggled, this, changed);
     for (QLineEdit* edit : {ui->editSlot1Path, ui->editSlot2Path, ui->editSlot1Address, ui->editSlot2Address}) {
         connect(edit, &QLineEdit::textChanged, this, changed);
     }
@@ -528,9 +535,10 @@ Profile MainWindow::collectProfile() const {
     } else {
         p.firmware = FirmwareChoice::File2;
     }
-    p.eraseBeforeFlash = ui->checkEraseBeforeFlash->isChecked();
-    p.verifyAfterFlash = ui->checkVerifyAfterFlash->isChecked();
-    p.resetAfterFlash = ui->checkResetAfterFlash->isChecked();
+    p.eraseBeforeFlash = m_programOptions->eraseFirst();
+    p.verifyAfterFlash = m_programOptions->verify();
+    p.lockAfterFlash = m_programOptions->lock();
+    p.resetAfterFlash = m_programOptions->resetAfterwards();
     p.connectUnderReset = ui->checkConnectUnderReset->isChecked();
     return p;
 }
@@ -540,9 +548,7 @@ void MainWindow::applyProfile(const QString& name, const Profile& p) {
     m_chipSelector->select(p.manufacturer, p.chip);
     setSpeedKhz(p.speedKhz);
 
-    ui->checkEraseBeforeFlash->setChecked(p.eraseBeforeFlash);
-    ui->checkVerifyAfterFlash->setChecked(p.verifyAfterFlash);
-    ui->checkResetAfterFlash->setChecked(p.resetAfterFlash);
+    m_programOptions->set(p.eraseBeforeFlash, p.verifyAfterFlash, p.lockAfterFlash, p.resetAfterFlash);
     ui->checkConnectUnderReset->setChecked(p.connectUnderReset);
 
     // Addresses first, and the files loaded by hand afterwards: a .bin file is read at its
@@ -978,6 +984,7 @@ void MainWindow::onCapabilitiesReady(const QString& chipName, bool canLock, bool
     const QString none = tr("Not available for %1: no verified method for this chip family yet.").arg(chipName);
     ui->actionLock->setToolTip(canLock ? tr("Enable read-out protection level 1 (the flash can no longer be read)")
                                        : none);
+    m_programOptions->setLockAvailable(canLock, none);
     ui->actionUnlock->setToolTip(canUnlock ? tr("Remove read-out protection level 1; the flash is erased") : none);
     updateUiState();
 }
@@ -1035,9 +1042,10 @@ bool MainWindow::prepareFirmwareRun(TargetConfig& cfg, FirmwareSlot& s1, Firmwar
     cfg.speedKhz = speedKhz();
     cfg.probeId = m_probeSelector->selector();
     cfg.autoSpeedEnabled = true;
-    cfg.eraseBeforeFlash = ui->checkEraseBeforeFlash->isChecked();
-    cfg.verifyAfterFlash = ui->checkVerifyAfterFlash->isChecked();
-    cfg.resetAfterFlash = ui->checkResetAfterFlash->isChecked();
+    cfg.eraseBeforeFlash = m_programOptions->eraseFirst();
+    cfg.verifyAfterFlash = m_programOptions->verify();
+    cfg.lockAfterFlash = m_programOptions->lock();
+    cfg.resetAfterFlash = m_programOptions->resetAfterwards();
 
     if (ui->radioSourceTarget->isChecked()) {
         const QString msg = "Choose File 1, File 2 or File 1 + File 2 under Data Source first. Read from Target is not a firmware file.";
@@ -1098,6 +1106,14 @@ bool MainWindow::prepareFirmwareRun(TargetConfig& cfg, FirmwareSlot& s1, Firmwar
 
 void MainWindow::onProgramTriggered() {
     m_console->ensureVisible();
+    // Refuse before anything is written, instead of leaving an open chip behind.
+    if (m_programOptions->lock() && !m_programOptions->isLockAvailable()) {
+        const QString msg = QString("ColdHex cannot lock %1, so nothing was written. Switch off \"Lock after programming\" in the menu of "
+                                    "the Program button to write it without the protection.").arg(m_chipSelector->chipText().trimmed());
+        appendLog("ERROR", msg);
+        QMessageBox::warning(this, "Lock Not Available", msg);
+        return;
+    }
     TargetConfig cfg;
     FirmwareSlot s1;
     FirmwareSlot s2;
