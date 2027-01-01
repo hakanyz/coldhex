@@ -41,10 +41,10 @@ Artery AT32, NXP, Nordic, TI and more – in one window.
 The logic is covered by automated tests. On real boards, ColdHex was tried with ST-Link, J-Link and
 CMSIS-DAP probes:
 
-| | STM32F407 | APM32F407 | GD32F470 |
-|---|---|---|---|
-| Connect, read, erase, program, verify | yes | yes | yes, with an ST-Link |
-| Lock and Unlock (level 1) | yes | yes, with an ST-Link | yes, with an ST-Link |
+| | STM32F407 | STM32F746 | APM32F407 | GD32F470 |
+|---|---|---|---|---|
+| Connect, read, erase, program, verify | yes | yes, with an ST-Link | yes | yes, with an ST-Link |
+| Lock and Unlock (level 1) | yes | yes, with an ST-Link | yes, with an ST-Link | yes, with an ST-Link |
 
 Other chip families use the data of the chip makers but have not been tried by the project yet. Reports, good or bad, are welcome in the
 [issue tracker](https://github.com/hakanyz/coldhex/issues).
@@ -80,9 +80,13 @@ update itself (Linux asks for your password); the others show a link to the rele
 <summary>More about J-Link probes</summary>
 
 With SEGGER's software installed, ColdHex drives SEGGER's own J-Link Commander. The probe keeps its
-driver, so Keil and other tools keep working. *Connect under reset*, Lock and Unlock are not available this way.
+driver, so Keil and other tools keep working. Lock and Unlock work too;
+*connect under reset* is not available this way.
 
 Without SEGGER's software a J-Link cannot be used.
+
+Before it erases or programs, ColdHex checks that the wires are good and that the chip is not locked, because SEGGER's
+software would otherwise remove the protection by itself and erase the chip.
 
 Older J-Links and long wires can be unreliable above a few hundred kHz. If writing fails with
 "Verification of RAMCode failed", or data comes back shifted, set the speed to 100 kHz.

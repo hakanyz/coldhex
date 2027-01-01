@@ -58,6 +58,15 @@ private slots:
         QVERIFY(!engine.queryMemoryMap("NOTACHIP", {}).isValid());
     }
 
+    void namesTheCoreForSeggersSoftware() {
+        NativeEngine engine(folders());
+        QCOMPARE(engine.coreName("STM32F407VG", {}), QString("Cortex-M4"));
+        QCOMPARE(engine.coreName("STM32F103C8", {}), QString("Cortex-M3"));
+        QCOMPARE(engine.coreName("STM32G071RB", {}), QString("Cortex-M0"));
+        QCOMPARE(engine.coreName("STM32H503CB", {}), QString("Cortex-M33"));
+        QCOMPARE(engine.coreName("NOTACHIP", {}), QString("Cortex-M4"));
+    }
+
     void listsOnlyWhatItCanConnectTo() {
         NativeEngine engine(folders() + QStringList{COLDHEX_RESOURCES "/chips"});
         QSignalSpy lists(&engine, &IProgrammerEngine::chipListReady);

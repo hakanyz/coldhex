@@ -28,6 +28,7 @@ public:
 
     void configureTarget(const TargetSettings& settings) override;
     ChipMemoryMap queryMemoryMap(const QString& chipName, const QString& chipDescriptionPath) override;
+    QString coreName(const QString& chipName, const QString& chipDescriptionPath) override;
     bool connectTarget(const QString& chipName, uint32_t speedKhz, const QString& probeId = QString()) override;
     void disconnectTarget() override;
     bool isConnected() const override { return m_connected; }

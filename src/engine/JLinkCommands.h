@@ -18,8 +18,12 @@ bool isJLinkProbe(const QString& selector);
 // value of probes that were never given a serial number (0xFFFFFFFF, shown as -1 or 4294967295).
 QString serialOf(const QString& selector);
 
-// Command line for one run of the Commander that executes the script file.
-QStringList arguments(const TargetSettings& target, const QString& scriptFile);
+// Command line for one run of the Commander that executes the script file. `device` is the chip or
+// only the core. With the name of a chip the Commander removes the read-out protection by itself
+// while it connects, which erases the flash: use it only for a chip that is known to be open.
+QStringList arguments(const TargetSettings& target, const QString& device, const QString& scriptFile);
+// The same without the script.
+QStringList baseArguments(const TargetSettings& target, const QString& device);
 
 // The speed at which even a poor J-Link (an old one, or with long wires) reads and writes correctly.
 constexpr int kSafeSpeedKhz = 100;

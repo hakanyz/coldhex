@@ -1,5 +1,6 @@
 #include "engine/JLinkCommands.h"
 #include "engine/JLinkLocator.h"
+#include "engine/JLinkProbe.h"
 #include <QDir>
 #include <QFile>
 #include <QTemporaryDir>
@@ -43,7 +44,7 @@ private slots:
         t.chipName = "STM32F407VG";
         t.speedKhz = 4000;
         t.probeId = "1366:0101:004294967295";
-        const QStringList args = arguments(t, "C:/tmp/command.jlink");
+        const QStringList args = arguments(t, t.chipName, "C:/tmp/command.jlink");
         QCOMPARE(args, (QStringList{"-NoGui", "1", "-device", "STM32F407VG", "-if", "SWD", "-speed", "4000",
                                     "-autoconnect", "1", "-ExitOnError", "1", "-CommanderScript",
                                     "C:/tmp/command.jlink"}));
@@ -53,10 +54,21 @@ private slots:
         TargetSettings t;
         t.chipName = "X";
         t.probeId = "1366:0101:000123456789";
-        const QStringList args = arguments(t, "s.jlink");
+        const QStringList args = arguments(t, "Cortex-M4", "s.jlink");
+        QVERIFY(!args.contains("X"));  // the chip is named only where it is needed
         const int at = args.indexOf("-SelectEmuBySN");
         QVERIFY(at >= 0);
         QCOMPARE(args.at(at + 1), QString("123456789"));
+    }
+
+    void readsTheWordsOfAMemoryDump() {
+        // Real output: the registers after a halt must not be taken for memory.
+        const QList<quint32> words = JLinkProbe::wordsIn(
+            "J-Link>h\r\nPC = 0800019E, CycleCnt = 0DCF456F\r\nR0 = 00000000, R1 = 00000000, R2 = 40012000, R3 = 00000010\r\n"
+            "FPSCR= 80000010\r\nJ-Link>w4 0x40023C04, 0x45670123\r\nWriting 45670123 -> 40023C04\r\n"
+            "J-Link>mem32 0x08000000, 6\r\n08000000 = 20020000 08000EFD 080001BD 080001BD \r\n08000010 = 0FFFAAED 0000000A \r\n");
+        QCOMPARE(words, (QList<quint32>{0x20020000, 0x08000EFD, 0x080001BD, 0x080001BD, 0x0FFFAAED, 0x0000000A}));
+        QVERIFY(JLinkProbe::wordsIn("Could not read memory.\r\n").isEmpty());
     }
 
     void scriptsUseForwardSlashesAndTheRightArguments() {

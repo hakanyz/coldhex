@@ -1,22 +1,20 @@
-## What is new in 1.1.1
-
-**ColdHex stands on its own feet.** The probe-rs program and the helper written in Rust are gone. ColdHex now does everything
-itself, in C++: smaller packages, no other program in the background, and the same behaviour on Windows and Linux.
+## What is new in 1.1.2
 
 ### New
-- ColdHex connects by itself to many more families: STM32H7, H5, U5, U3, L5, WBA, C5 and G5, Nordic nRF51 to nRF91, Silicon Labs
-  EFM32 and EFR32, Microchip SAM D/E, Infineon XMC4, TLE98 and PSOC, TI MSPM0, NXP LPC55S, MCX and i.MX RT, RP2040 and RP2350.
-- Unlock for nRF52, nRF53, nRF54L, nRF91 and SAM D/E without another program.
-- A clear message when a probe was unplugged.
+- **Lock and Unlock with a J-Link.** The same recipes as with ST-Link and CMSIS-DAP probes, and the protection is shown after
+  connecting.
 
-### Removed
-- **JTAG.** ColdHex uses SWD only. TI CC13xx and CC26xx, which have only JTAG, are no longer in the list.
-- STM32N6, NXP S32K3, TI CC23xx and CC27xx.
-- J-Link probes without SEGGER's J-Link software.
-- Unlock for EFM32 and EFR32.
+### Fixed
+- **A J-Link no longer opens a locked chip by itself.** SEGGER's software removes the read-out protection while it connects to some
+  chips, and that erases the flash. ColdHex now looks at the protection first and refuses to erase or program a locked chip until
+  you press Unlock.
+- Before erasing or programming with a J-Link, ColdHex checks that the wires are good, and says so when they are not.
 
 ### Good to know
-- On a real board this version was tried with STM32F407 and an ST-Link. The new families follow the documentation of the chip
-  makers and have only been tested with simulated chips. Reports, good or bad, are welcome in the issue tracker.
-- RP2040, RP2350, PSOC Control C3 and PSOC Edge need a CMSIS-DAP probe; an ST-Link cannot reach them.
-- J-Link probes have not been tried with this version.
+- On real boards this version was tried with an STM32F407 and a J-Link, and with an STM32F746 (the first Cortex-M7) and an ST-Link.
+  The version before it was tried with an STM32F407 and an ST-Link and a CMSIS-DAP probe. Lock and Unlock with a J-Link have not
+  been tried with other chip families yet.
+- Not possible with a J-Link: unlocking Nordic and Microchip SAM chips, and *connect under reset*.
+
+New since 1.1.0: ColdHex no longer needs probe-rs, and JTAG is gone. See the
+[notes of 1.1.1](https://github.com/hakanyz/coldhex/releases/tag/v1.1.1).
