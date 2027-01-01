@@ -100,6 +100,8 @@ set(SOURCES
     src/engine/JLinkLogProgress.cpp
     src/engine/JLinkLocator.h
     src/engine/JLinkLocator.cpp
+    src/engine/JLinkProbe.h
+    src/engine/JLinkProbe.cpp
     src/engine/JLinkEngine.h
     src/engine/JLinkEngine.cpp
     src/engine/RoutingEngine.h
@@ -471,10 +473,12 @@ if(COLDHEX_BUILD_TESTS)
         src/engine/JLinkCommands.h
         src/engine/JLinkLocator.cpp
         src/engine/JLinkLocator.h
+        src/engine/JLinkProbe.cpp
+        src/engine/JLinkProbe.h
         src/engine/IProgrammerEngine.h
     )
     target_include_directories(tst_jlink PRIVATE src)
-    target_link_libraries(tst_jlink PRIVATE Qt6::Core Qt6::Test)
+    target_link_libraries(tst_jlink PRIVATE coldhex_native Qt6::Core Qt6::Test)
     add_test(NAME tst_jlink COMMAND tst_jlink)
 
     add_executable(tst_probeinspector
