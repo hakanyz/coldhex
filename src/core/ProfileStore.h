@@ -27,6 +27,7 @@ struct Profile {
 
     bool eraseBeforeFlash = true;
     bool verifyAfterFlash = true;
+    bool lockAfterFlash = false;
     bool resetAfterFlash = true;
     bool connectUnderReset = false;
 
@@ -36,7 +37,7 @@ struct Profile {
             && slot1Address == o.slot1Address && slot2Address == o.slot2Address
             && firmware == o.firmware && eraseBeforeFlash == o.eraseBeforeFlash
             && verifyAfterFlash == o.verifyAfterFlash && resetAfterFlash == o.resetAfterFlash
-            && connectUnderReset == o.connectUnderReset;
+            && lockAfterFlash == o.lockAfterFlash && connectUnderReset == o.connectUnderReset;
     }
 };
 

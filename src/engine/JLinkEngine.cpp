@@ -256,6 +256,7 @@ void JLinkEngine::whenOpen(const QString& action, const std::function<void()>& n
             next();
             return;
         }
+        if (error.isEmpty()) emit refusedAsLocked();
         conclude(State::Checking, false, error.isEmpty() ? QString(kLocked) : error, {});
     });
 }
@@ -263,7 +264,10 @@ void JLinkEngine::whenOpen(const QString& action, const std::function<void()>& n
 bool JLinkEngine::mayRead(const QString& action) {
     if (m_level <= 0) return true;
     emit logMessage(kLocked, EngineLogLevel::Error);
-    QTimer::singleShot(0, this, [this, action]() { emit operationFinished(false, action + " failed."); });
+    QTimer::singleShot(0, this, [this, action]() {
+        emit refusedAsLocked();
+        emit operationFinished(false, action + " failed.");
+    });
     return false;
 }
 
@@ -289,6 +293,11 @@ void JLinkEngine::changeProtection(bool lock) {
         *changed = lock ? method->lock(probe) : method->unlock(probe);
         probe.flush();
         probe.resetAndRun();
+        // Ask the chip: a board must never pass as locked when it is not.
+        if (lock && !method->isLocked(probe)) {
+            throw native::ProbeError(native::ProbeError::Kind::Flash, "The chip does not report the protection, so it may NOT be "
+                                                                      "locked. Disconnect its power for a moment and try again.");
+        }
     }, [this, lock, changed](const QString& error) {
         m_state = State::Idle;
         if (error.isEmpty()) {

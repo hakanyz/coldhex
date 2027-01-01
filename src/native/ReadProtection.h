@@ -31,6 +31,8 @@ public:
     //
     // Sets level 1. The flash keeps its content.
     bool lock(DebugProbe& probe) const;
+    // Whether the chip is locked, or will be from the next power-on. To check the work of lock().
+    bool isLocked(DebugProbe& probe) const;
     // Removes level 1. The chip erases its whole flash. Throws for a chip with level 2.
     bool unlock(DebugProbe& probe) const;
 
@@ -52,6 +54,7 @@ private:
     bool changeOptionStart(DebugProbe& probe, bool wantLock) const;
     bool changeEeprom(DebugProbe& probe, bool wantLock) const;
     bool change(DebugProbe& probe, bool wantLock) const;
+    bool hasLockedOptionByte(DebugProbe& probe) const;
     void eraseNordic(DebugProbe& probe) const;
     void eraseNordicL(DebugProbe& probe) const;
     void eraseMicrochip(DebugProbe& probe) const;

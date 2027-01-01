@@ -31,6 +31,7 @@ private slots:
         in.eraseBeforeFlash = false;
         in.verifyAfterFlash = false;
         in.resetAfterFlash = false;
+        in.lockAfterFlash = true;
         in.connectUnderReset = true;
         ProfileStore::save(s, "APM32 board", in);
 
@@ -47,6 +48,7 @@ private slots:
         QCOMPARE(out.eraseBeforeFlash, false);
         QCOMPARE(out.verifyAfterFlash, false);
         QCOMPARE(out.resetAfterFlash, false);
+        QCOMPARE(out.lockAfterFlash, true);
         QCOMPARE(out.connectUnderReset, true);
     }
 

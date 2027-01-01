@@ -73,6 +73,7 @@ private:
     struct Outcome {
         bool ok = false;
         bool connectionLost = false;
+        bool locked = false;  // the chip is read-protected
         QString error;
         QString advice;
         std::optional<int> protection;  // the level found while connecting

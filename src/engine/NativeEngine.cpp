@@ -287,6 +287,7 @@ NativeEngine::Outcome NativeEngine::run(const TargetSettings& settings, const Wo
     } catch (const ProbeError& error) {
         outcome.error = QString::fromUtf8(error.what());
         outcome.connectionLost = meansConnectionLost(error.kind());
+        outcome.locked = error.kind() == ProbeError::Kind::Protected;
         outcome.advice = adviceFor(error);
     } catch (const std::exception& error) {
         outcome.error = QString::fromUtf8(error.what());
@@ -326,6 +327,7 @@ void NativeEngine::finish(const QString& action, bool connecting, const Outcome&
     const QString message = outcome.ok ? QString("%1 completed successfully.").arg(action) : QString("%1 failed.").arg(action);
     emit progressChanged(outcome.ok ? 100 : 0, message);
     emit logMessage(message, outcome.ok ? EngineLogLevel::Success : EngineLogLevel::Error);
+    if (outcome.locked) emit refusedAsLocked();
     emit operationFinished(outcome.ok, message);
     // Last, because the window may ask the user something now.
     if (connecting && outcome.ok && outcome.protection) emit protectionDetected(*outcome.protection);
@@ -630,13 +632,17 @@ void NativeEngine::lockTarget() {
     start("Setting read-out protection level 1...", false, [method](Session& s) {
         s.connect();
         s.target.resetAndHalt();
-        if (!method->lock(s.probe)) {
-            s.engine.log("The chip is already read-protected; nothing was changed.", EngineLogLevel::Info);
-        } else {
-            s.engine.log("Read protection level 1 is set. Disconnect the power of the board for a moment; the flash "
-                         "cannot be read afterwards.", EngineLogLevel::Info);
-        }
+        const bool changed = method->lock(s.probe);
         s.restart();
+        // Ask the chip: a board must never pass as locked when it is not.
+        s.connect();
+        if (!method->isLocked(s.probe)) {
+            throw ProbeError(ProbeError::Kind::Flash, "The chip does not report the protection, so it may NOT be locked. "
+                                                      "Disconnect its power for a moment and try again.");
+        }
+        s.engine.log(changed ? "Read protection level 1 is set. Disconnect the power of the board for a moment; the flash "
+                               "cannot be read afterwards."
+                             : "The chip is already read-protected; nothing was changed.", EngineLogLevel::Info);
     });
 }
 

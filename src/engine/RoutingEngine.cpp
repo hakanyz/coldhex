@@ -9,6 +9,7 @@ RoutingEngine::RoutingEngine(IProgrammerEngine* own, IProgrammerEngine* jlink, Q
         if (!engine) continue;
         connect(engine, &IProgrammerEngine::connected, this, &IProgrammerEngine::connected);
         connect(engine, &IProgrammerEngine::protectionDetected, this, &IProgrammerEngine::protectionDetected);
+        connect(engine, &IProgrammerEngine::refusedAsLocked, this, &IProgrammerEngine::refusedAsLocked);
         connect(engine, &IProgrammerEngine::capabilitiesReady, this, &IProgrammerEngine::capabilitiesReady);
         connect(engine, &IProgrammerEngine::disconnected, this, &IProgrammerEngine::disconnected);
         connect(engine, &IProgrammerEngine::operationStarted, this, &IProgrammerEngine::operationStarted);

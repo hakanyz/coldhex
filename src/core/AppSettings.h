@@ -24,6 +24,7 @@ struct UiSettings {
 
     bool eraseBeforeFlash = true;
     bool verifyAfterFlash = true;
+    bool lockAfterFlash = false;
     bool resetAfterFlash = true;
     bool connectUnderReset = false;
 

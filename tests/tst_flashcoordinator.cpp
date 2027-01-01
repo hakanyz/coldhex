@@ -49,6 +49,83 @@ private slots:
         QVERIFY(finished.first().at(0).toBool());
     }
 
+    void locksAfterVerifyingAndBeforeTheReset() {
+        MockEngine engine;
+        FlashCoordinator coord(&engine);
+        TargetConfig cfg = makeConfig();
+        cfg.lockAfterFlash = true;
+        cfg.verifyAfterFlash = false;  // does not count: a locked chip cannot be compared any more
+        setup(coord, cfg);
+        QSignalSpy finished(&coord, &FlashCoordinator::sequenceFinished);
+
+        coord.startFlashSequence();
+        for (int i = 0; i < 6; ++i) engine.finish(true);
+
+        QCOMPARE(engine.commands, (QStringList{
+            "connect@4000", "erase",
+            "program:boot.hex@0x8000000:verify",
+            "program:app.hex@0x8008000:verify",
+            "lock", "reset"}));
+        QCOMPARE(finished.count(), 1);
+        QVERIFY(finished.first().at(0).toBool());
+        QVERIFY(finished.first().at(1).toString().contains("locked"));
+    }
+
+    void neverLocksWhenWritingFailed() {
+        MockEngine engine;
+        FlashCoordinator coord(&engine);
+        TargetConfig cfg = makeConfig(4000, false);
+        cfg.lockAfterFlash = true;
+        setup(coord, cfg);
+        QSignalSpy finished(&coord, &FlashCoordinator::sequenceFinished);
+
+        coord.startFlashSequence();
+        for (int i = 0; i < 3; ++i) engine.finish(true);  // connect, erase, file 1
+        engine.finish(false);                             // file 2 differs
+        QVERIFY(!engine.commands.contains("lock"));
+        QCOMPARE(finished.count(), 1);
+        QVERIFY(!finished.first().at(0).toBool());
+    }
+
+    void aFailedLockFailsTheWholeRun() {
+        MockEngine engine;
+        FlashCoordinator coord(&engine);
+        TargetConfig cfg = makeConfig(4000, false);
+        cfg.lockAfterFlash = true;
+        setup(coord, cfg);
+        QSignalSpy finished(&coord, &FlashCoordinator::sequenceFinished);
+
+        coord.startFlashSequence();
+        for (int i = 0; i < 4; ++i) engine.finish(true);
+        engine.finish(false);  // lock
+        QCOMPARE(engine.commands.last(), QString("lock"));  // not started as if all were well
+        QCOMPARE(finished.count(), 1);
+        QVERIFY(!finished.first().at(0).toBool());
+        QVERIFY(finished.first().at(1).toString().contains("NOT locked"));
+    }
+
+    // A lower speed does not open a locked chip, and it would stay for the next boards.
+    void aLockedChipDoesNotLowerTheSpeed() {
+        MockEngine engine;
+        FlashCoordinator coord(&engine);
+        setup(coord, makeConfig(4000));
+        QSignalSpy fallback(&coord, &FlashCoordinator::autoSpeedFallbackTriggered);
+        QSignalSpy finished(&coord, &FlashCoordinator::sequenceFinished);
+
+        coord.startFlashSequence();
+        engine.finish(true);  // connect
+        emit engine.refusedAsLocked();
+        engine.finish(false);  // erase
+        QCOMPARE(fallback.count(), 0);
+        QCOMPARE(finished.count(), 1);
+        QVERIFY(finished.first().at(1).toString().contains("already locked"));
+
+        // The next board is a fresh start.
+        coord.startFlashSequence();
+        engine.finish(false);
+        QCOMPARE(fallback.count(), 1);
+    }
+
     void fallbackResumesFromFailedStep() {
         MockEngine engine;
         FlashCoordinator coord(&engine);

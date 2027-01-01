@@ -2,6 +2,8 @@
 
 #include <QMainWindow>
 #include <QToolButton>
+
+class ProgramOptions;
 #include <QLabel>
 #include <QTimer>
 #include <QComboBox>
@@ -93,6 +95,7 @@ private slots:
 private:
     void setupUiCustomizations();
     void setupToolBarWidgets();
+    void setupProgramOptions();
     void updateUiState();
     // The speed list: fixed values, in kHz. speedKhz() is the chosen one; setSpeedKhz() picks
     // the closest listed value that is not above the wanted one.
@@ -179,6 +182,7 @@ private:
 
     bool m_isOperationRunning = false;
     // What Lock and Unlock can do for the selected chip; true until the helper has answered.
+    ProgramOptions* m_programOptions = nullptr;
     bool m_canLock = true;
     bool m_canUnlock = true;
     QTimer* m_capabilitiesTimer = nullptr;

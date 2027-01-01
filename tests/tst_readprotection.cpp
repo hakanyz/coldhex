@@ -234,8 +234,11 @@ private slots:
         FakeController probe(FakeController::Family(family), open);
         QCOMPARE(method->level(probe), 0);
         const uint32_t before = probe.word;
+        QVERIFY(!method->isLocked(probe));
         QVERIFY(method->lock(probe));
+        QVERIFY(method->isLocked(probe));  // also on chips that show it only after the next power-on
         probe.powerCycle();
+        QVERIFY(method->isLocked(probe));
         QCOMPARE(method->level(probe), 1);
         QVERIFY(!probe.flashErased);
         QVERIFY(!probe.wroteLevel2);
@@ -249,6 +252,16 @@ private slots:
             QCOMPARE(probe.word & ~rdpBits & ~3u, before & ~rdpBits & ~3u);
         }
         QVERIFY(!method->lock(probe));  // nothing left to do
+    }
+
+    void lockingTwiceWithoutAPowerCycleChangesNothing() {
+        const auto method = ReadProtection::forChip("STM32F051R8");
+        FakeController probe(FakeController::Family::F1, 0xAA);
+        QVERIFY(method->lock(probe));
+        const auto before = probe.option;
+        QVERIFY(!method->lock(probe));
+        QVERIFY(probe.option == before);
+        QVERIFY(method->isLocked(probe));
     }
 
     void unlockErasesTheFlash_data() { families(); }
