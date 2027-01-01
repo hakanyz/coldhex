@@ -27,6 +27,7 @@ public:
     void writeDp(uint8_t address, uint32_t value) override;
     uint32_t readAp(uint8_t ap, uint8_t address) override;
     void writeAp(uint8_t ap, uint8_t address, uint32_t value) override;
+    void useMemoryPort(const MemoryPort& port) override;
     void readMemory(uint32_t address, uint32_t* words, size_t count) override;
     void writeMemory(uint32_t address, const uint32_t* words, size_t count) override;
     void writeHalfword(uint32_t address, uint16_t value) override;
@@ -63,7 +64,9 @@ private:
     uint32_t m_speedKhz = 1000;
     bool m_portOpen = false;
     std::optional<uint32_t> m_select;  // the DP SELECT value the chip has now
-    bool m_wordAccess = false;         // AP 0 is set to 32-bit access with counting addresses
+    MemoryPort m_memoryPort;
+    uint32_t m_security = 0;           // CSW bit for accesses that are not secure, when needed
+    bool m_wordAccess = false;         // the memory port is set to 32-bit access with counting addresses
     std::optional<uint32_t> m_nextAddress;  // where the chip's own address counter stands
 };
 

@@ -1,5 +1,6 @@
 #pragma once
 
+#include "ChipAccess.h"
 #include "DebugProbe.h"
 
 #include <chrono>
@@ -19,16 +20,16 @@ struct ConnectReport {
     uint32_t cpuId = 0;        // CPUID register: which Cortex-M it is
     std::string core;          // "Cortex-M4 r0p1"
     bool halted = false;
-    // Only for UnderReset: false when pulling the reset pin had no effect, most often because it
+    // Only for UnderReset and chips that take it: false when pulling the reset pin had no effect, most often because it
     // is not wired. The chip was then restarted through the debug port instead.
     bool resetPinWorks = false;
 };
 
-// A Cortex-M chip behind a debug probe. Only uses what ARM defines for every Cortex-M, so it needs
-// no data about the chip.
+// A Cortex-M chip behind a debug probe. Only uses what ARM defines for every Cortex-M; what is
+// special about the way to a chip comes in ChipAccess.
 class ArmTarget {
 public:
-    explicit ArmTarget(DebugProbe& probe) : m_probe(probe) {}
+    explicit ArmTarget(DebugProbe& probe, ChipAccess access = {}) : m_probe(probe), m_access(std::move(access)) {}
     ~ArmTarget();
     ArmTarget(const ArmTarget&) = delete;
     ArmTarget& operator=(const ArmTarget&) = delete;
@@ -61,20 +62,32 @@ public:
     void resetAndHalt();
 
     DebugProbe& probe() { return m_probe; }
+    const ChipAccess& access() const { return m_access; }
 
     static std::string coreName(uint32_t cpuId);
 
 private:
+    void attach();
+    void keepAwake(bool on);
+    void apply(const std::vector<ChipAccess::Change>& changes);
     void enableDebug();
     void changeCatches(uint32_t set, uint32_t clear);
+    // Makes the chip stop after its next restart, and takes that back.
+    void armStop();
+    void disarmStop();
+    bool setBreakpoint(uint32_t address);
+    void leaveLockup();
     void requestSystemReset();
+    void waitForBootProgram();
     bool resetPinHoldsChip();
     void waitForRegisterTransfer();
     // Reads DHCSR, also while a restarting chip does not answer for a moment.
     uint32_t readStatusPatiently(std::chrono::steady_clock::time_point end);
 
     DebugProbe& m_probe;
+    ChipAccess m_access;
     bool m_connected = false;
+    bool m_breakpointSet = false;
     bool m_leaveAsIs = false;
 };
 

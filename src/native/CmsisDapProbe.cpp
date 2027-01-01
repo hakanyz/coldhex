@@ -42,6 +42,8 @@ constexpr uint8_t AP_DRW = 0x0C;
 // 32-bit accesses, the address counts up after each, as a privileged debugger.
 constexpr uint32_t kWordAccess = 0x23000012;
 constexpr uint32_t kHalfwordAccess = 0x23000001;  // 16-bit, the address does not count
+constexpr uint32_t kSecureAllowed = 1u << 23;  // the chip lets the debugger make secure accesses
+constexpr uint32_t kNotSecure = 1u << 30;
 constexpr uint32_t kAddressWindow = 1024;  // the address counts up only inside such a block
 
 void appendWord(std::vector<uint8_t>& out, uint32_t value) {
@@ -232,7 +234,7 @@ uint32_t CmsisDapProbe::readAp(uint8_t ap, uint8_t address) {
 }
 
 void CmsisDapProbe::writeAp(uint8_t ap, uint8_t address, uint32_t value) {
-    if (ap == 0) {
+    if (ap == m_memoryPort.number) {
         m_nextAddress.reset();
         if (address == AP_CSW) m_wordAccess = false;
     }
@@ -240,12 +242,21 @@ void CmsisDapProbe::writeAp(uint8_t ap, uint8_t address, uint32_t value) {
     transfer(uint8_t(kAccessPort | (address & 0x0C)), value);
 }
 
+void CmsisDapProbe::useMemoryPort(const MemoryPort& port) {
+    if (port == m_memoryPort) return;
+    m_memoryPort = port;
+    m_wordAccess = false;
+    m_nextAddress.reset();
+}
+
 void CmsisDapProbe::prepareMemoryAccess() {
     if (!m_wordAccess) {
-        writeAp(0, AP_CSW, kWordAccess);
+        m_security = 0;
+        if (m_memoryPort.trustZone && (readAp(m_memoryPort.number, AP_CSW) & kSecureAllowed) == 0) m_security = kNotSecure;
+        writeAp(m_memoryPort.number, AP_CSW, kWordAccess | m_security);
         m_wordAccess = true;
     }
-    selectBank(0, AP_DRW);
+    selectBank(m_memoryPort.number, AP_DRW);
 }
 
 // After a block the chip already points at the next word, except at the end of a window.
@@ -254,7 +265,8 @@ bool CmsisDapProbe::addressIsSet(uint32_t address) const {
 }
 
 void CmsisDapProbe::writeHalfword(uint32_t address, uint16_t value) {
-    writeAp(0, AP_CSW, kHalfwordAccess);  // the next word access sets it back
+    prepareMemoryAccess();  // finds out about m_security
+    writeAp(m_memoryPort.number, AP_CSW, kHalfwordAccess | m_security);  // the next word access sets it back
     // The value travels on the half of the 32-bit bus that belongs to the address.
     transferAll({{uint8_t(kAccessPort | AP_TAR), address},
                  {uint8_t(kAccessPort | AP_DRW), uint32_t(value) << (8 * (address & 2))},
@@ -299,7 +311,7 @@ void CmsisDapProbe::readMemory(uint32_t address, uint32_t* words, size_t count) 
             m_nextAddress = address;
             continue;
         }
-        if (!addressIsSet(address)) writeAp(0, AP_TAR, address);
+        if (!addressIsSet(address)) writeAp(m_memoryPort.number, AP_TAR, address);
         const Bytes answer = command({DAP_TRANSFER_BLOCK, 0, uint8_t(part), uint8_t(part >> 8),
                                       uint8_t(kAccessPort | kRead | AP_DRW)}, 4, 4 + 4 * part);
         checkAcknowledge(answer[3]);
@@ -330,7 +342,7 @@ void CmsisDapProbe::writeMemory(uint32_t address, const uint32_t* words, size_t 
             m_nextAddress = address;
             continue;
         }
-        if (!addressIsSet(address)) writeAp(0, AP_TAR, address);
+        if (!addressIsSet(address)) writeAp(m_memoryPort.number, AP_TAR, address);
         Bytes request{DAP_TRANSFER_BLOCK, 0, uint8_t(part), uint8_t(part >> 8), uint8_t(kAccessPort | AP_DRW)};
         for (size_t i = 0; i < part; ++i) appendWord(request, words[i]);
         const Bytes answer = command(request, 4);

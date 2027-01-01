@@ -34,6 +34,8 @@ add_library(coldhex_native STATIC
     src/native/StLinkProbe.cpp
     src/native/CmsisDapProbe.h
     src/native/CmsisDapProbe.cpp
+    src/native/ChipAccess.h
+    src/native/ChipAccess.cpp
     src/native/ArmTarget.h
     src/native/ArmTarget.cpp
     src/native/FlashAlgorithm.h

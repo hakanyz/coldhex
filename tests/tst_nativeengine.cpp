@@ -47,9 +47,9 @@ private slots:
         QVERIFY(lists.wait(10000));
         QVERIFY(lists[0][0].toBool());
         const auto chips = lists[0][1].value<QList<ChipEntry>>();
-        QVERIFY(chips.size() > 2800);
+        QVERIFY(chips.size() > 3900);
         // These are left to probe-rs.
-        QVERIFY(std::none_of(chips.begin(), chips.end(), [](const ChipEntry& c) { return c.name.startsWith("STM32H7"); }));
+        QVERIFY(std::none_of(chips.begin(), chips.end(), [](const ChipEntry& c) { return c.name.startsWith("RP2040"); }));
         QVERIFY(std::any_of(chips.begin(), chips.end(), [](const ChipEntry& c) { return c.name == "GD32F470ZG" && c.family == "GD32F4xx Series"; }));
         QVERIFY(std::any_of(chips.begin(), chips.end(), [](const ChipEntry& c) { return c.name == "Cortex-M4"; }));
 
@@ -67,12 +67,13 @@ private slots:
             t.protocol = protocol;
             return engine.handlesTarget(t);
         };
-        for (const char* chip : {"STM32F407VG", "stm32f407vgtx", "APM32F407VG", "GD32F470II", "STM32F103C8", "STM32G071RB", "Cortex-M4", ""}) {
+        for (const char* chip : {"STM32F407VG", "stm32f407vgtx", "APM32F407VG", "GD32F470II", "STM32F103C8", "STM32G071RB", "STM32H743ZI",
+                                 "STM32H503CB", "STM32U575ZI", "STM32L552ZE", "STM32WBA52CG", "nRF52840_xxAA", "nRF5340_xxAA", "ATSAMD21G18A", "Cortex-M4", ""}) {
             QVERIFY2(handles(chip), chip);
         }
         QVERIFY(!handles("STM32F407VG", DebugProtocol::Jtag));
-        // Special steps, another access port, TrustZone, not in the data at all.
-        for (const char* chip : {"STM32H743ZI", "nRF52840_xxAA", "RP2040", "STM32H503CB", "STM32L552ZE", "NOTACHIP"}) {
+        // Special steps, a debug port of the newer kind, not in the data at all.
+        for (const char* chip : {"MSPM0G3507", "RP2040", "PSC3M3EDABQ1", "NOTACHIP"}) {
             QVERIFY2(!handles(chip), chip);
         }
     }

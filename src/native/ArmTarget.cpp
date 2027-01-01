@@ -28,6 +28,11 @@ constexpr uint32_t S_RESET_ST = 1u << 25;  // "was in reset since the last read"
 constexpr uint32_t VC_CORERESET = 1u << 0;
 constexpr uint32_t VC_HARDERR = 1u << 10;
 constexpr uint32_t RESET_REQUEST = 0x05FA0004;
+constexpr uint32_t CORE_RESET_REQUEST = 0x05FA0003;  // only the core, and forget active exceptions
+constexpr uint32_t FP_CTRL = 0xE0002000;   // the breakpoint unit
+constexpr uint32_t FP_COMP0 = 0xE0002008;  // its first breakpoint
+constexpr uint32_t FP_ON = 3;
+constexpr uint32_t FP_OFF = 2;
 
 constexpr milliseconds kHaltTimeout{1000};
 constexpr milliseconds kResetSettle{10};
@@ -94,18 +99,25 @@ std::string ArmTarget::coreName(uint32_t cpuId) {
 ConnectReport ArmTarget::connect(ConnectMode mode) {
     ConnectReport report;
     if (mode == ConnectMode::Normal) {
-        m_probe.attach();
-        m_connected = true;
+        attach();
         // Somebody left the chip in debug mode, most likely stopped on purpose.
         m_leaveAsIs = (m_probe.readWord(DHCSR) & C_DEBUGEN) != 0;
         enableDebug();
+    } else if (m_access.resetPin != ChipAccess::ResetPin::Hold) {
+        if (m_access.resetPin == ChipAccess::ResetPin::Pulse) {
+            ResetHold pulse(m_probe);
+            std::this_thread::sleep_for(2 * kResetSettle);
+            pulse.release();
+            std::this_thread::sleep_for(kResetSettle);
+        }
+        attach();
+        resetAndHalt();
     } else {
         m_leaveAsIs = false;
         {
             ResetHold hold(m_probe);
             std::this_thread::sleep_for(kResetSettle);
-            m_probe.attach();
-            m_connected = true;
+            attach();
             // The catch only works with debugging switched on, so that has to come first.
             enableDebug();
             changeCatches(VC_CORERESET, 0);
@@ -128,18 +140,115 @@ void ArmTarget::disconnect() {
     if (!m_connected) return;
     m_connected = false;
     try {
-        changeCatches(0, VC_CORERESET | VC_HARDERR);
+        disarmStop();
+        changeCatches(0, VC_HARDERR);
         // No halt request and debugging off: the program runs.
-        if (!m_leaveAsIs) m_probe.writeWord(DHCSR, DHCSR_KEY);
+        if (!m_leaveAsIs) {
+            m_probe.writeWord(DHCSR, DHCSR_KEY);
+            keepAwake(false);
+        }
     } catch (const ProbeError&) {
         // The chip no longer answers. The probe still has to be released.
     }
     m_probe.detach();
 }
 
+void ArmTarget::attach() {
+    m_probe.attach();
+    m_connected = true;
+    keepAwake(true);
+    m_probe.useMemoryPort(m_access.port);
+    apply(m_access.afterConnect);
+}
+
+void ArmTarget::apply(const std::vector<ChipAccess::Change>& changes) {
+    for (const ChipAccess::Change& change : changes) {
+        // Registers that are written as a whole may not be readable.
+        const uint32_t kept = change.clear == 0xFFFFFFFF ? 0 : m_probe.readWord(change.address) & ~change.clear;
+        m_probe.writeWord(change.address, kept | change.set);
+    }
+}
+
+// Helps with programs that send the chip to sleep, but the connection also works without it. So a
+// chip that refuses these accesses (held in reset, for example) is no reason to give up.
+void ArmTarget::keepAwake(bool on) {
+    for (const ChipAccess::Bits& bits : m_access.keepAwake) {
+        try {
+            m_probe.useMemoryPort({bits.port, m_access.port.trustZone});
+            const uint32_t old = m_probe.readWord(bits.address);
+            m_probe.writeWord(bits.address, on ? old | bits.mask : old & ~bits.mask);
+        } catch (const ProbeError& error) {
+            if (error.kind() == ProbeError::Kind::Usb) throw;
+        }
+    }
+    m_probe.useMemoryPort(m_access.port);
+}
+
 void ArmTarget::enableDebug() {
     const uint32_t status = m_probe.readWord(DHCSR);
     if ((status & C_DEBUGEN) == 0) m_probe.writeWord(DHCSR, DHCSR_KEY | C_DEBUGEN);
+}
+
+void ArmTarget::waitForBootProgram() {
+    if (!m_access.readyWhenNotZero) return;
+    const auto end = Clock::now() + kHaltTimeout;
+    for (;;) {
+        try {
+            if (m_probe.readWord(*m_access.readyWhenNotZero) != 0) return;
+        } catch (const ProbeError& error) {
+            if (error.kind() == ProbeError::Kind::Usb) throw;
+        }
+        if (Clock::now() > end) throw ProbeError(ProbeError::Kind::Timeout, "the boot program of the chip did not finish");
+        std::this_thread::sleep_for(milliseconds(1));
+    }
+}
+
+void ArmTarget::armStop() {
+    if (m_access.stopAtProgramOf) {
+        // Without a program there is nothing to stop at; the vector catch is the best that is left.
+        uint32_t start = 0xFFFFFFFF;
+        try {
+            start = m_probe.readWord(*m_access.stopAtProgramOf + 4);
+        } catch (const ProbeError& error) {
+            if (error.kind() != ProbeError::Kind::Fault) throw;
+        }
+        if (start != 0xFFFFFFFF && setBreakpoint(start & ~1u)) return;
+    }
+    changeCatches(VC_CORERESET, 0);
+}
+
+void ArmTarget::disarmStop() {
+    if (m_breakpointSet) {
+        m_probe.writeWord(FP_COMP0, 0);
+        m_probe.writeWord(FP_CTRL, FP_OFF);
+        m_breakpointSet = false;
+    }
+    changeCatches(0, VC_CORERESET);
+}
+
+// The two versions of the breakpoint unit write the address differently.
+bool ArmTarget::setBreakpoint(uint32_t address) {
+    const uint32_t version = m_probe.readWord(FP_CTRL) >> 28;
+    uint32_t value = address | 1;
+    if (version == 0) {
+        if (address >= 0x20000000) return false;
+        value = (address & 0x1FFFFFFC) | ((address & 2) ? 0x80000000 : 0x40000000) | 1;
+    } else if (version != 1) {
+        return false;
+    }
+    m_probe.writeWord(FP_COMP0, value);
+    m_probe.writeWord(FP_CTRL, FP_ON);
+    m_breakpointSet = true;
+    return true;
+}
+
+// An erased Silicon Labs chip crashes before it can be stopped, and a normal restart does not help
+// (Silicon Labs application note AN0062, section 3.1).
+void ArmTarget::leaveLockup() {
+    m_probe.writeWord(DHCSR, DHCSR_KEY | C_DEBUGEN | C_HALT);
+    changeCatches(VC_CORERESET, 0);
+    m_probe.writeWord(AIRCR, CORE_RESET_REQUEST);
+    std::this_thread::sleep_for(kResetSettle);
 }
 
 void ArmTarget::catchFaults() {
@@ -244,9 +353,11 @@ void ArmTarget::run() {
 
 void ArmTarget::reset() {
     m_leaveAsIs = false;
-    changeCatches(0, VC_CORERESET | VC_HARDERR);
+    disarmStop();
+    changeCatches(0, VC_HARDERR);
     // A chip that is halted now would stay halted after the restart.
     run();
+    apply(m_access.beforeRestart);
     m_probe.readWord(DHCSR);  // clears S_RESET_ST
     requestSystemReset();
     const auto end = Clock::now() + kHaltTimeout;
@@ -258,11 +369,20 @@ void ArmTarget::reset() {
 void ArmTarget::resetAndHalt() {
     m_leaveAsIs = false;
     enableDebug();
-    changeCatches(VC_CORERESET, 0);
+    apply(m_access.beforeRestart);
+    armStop();
     m_probe.readWord(DHCSR);  // clears S_RESET_ST
     requestSystemReset();
-    waitForHalt("the chip did not stop after the reset");
-    changeCatches(0, VC_CORERESET);
+    waitForBootProgram();
+    const char* const what = "the chip did not stop after the reset";
+    try {
+        waitForHalt(what);
+    } catch (const ProbeError& error) {
+        if (!m_access.stopAtProgramOf || error.kind() != ProbeError::Kind::Fault) throw;
+        leaveLockup();
+        waitForHalt(what);
+    }
+    disarmStop();
 }
 
 }  // namespace native

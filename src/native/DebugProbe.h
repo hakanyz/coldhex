@@ -41,6 +41,14 @@ private:
     Kind m_kind;
 };
 
+// The way into the memory of a chip: one of the access ports of its debug port.
+struct MemoryPort {
+    uint8_t number = 0;
+    bool trustZone = false;  // an ARMv8-M core, where every access is either secure or not
+
+    bool operator==(const MemoryPort& other) const { return number == other.number && trustZone == other.trustZone; }
+};
+
 // One debug probe that is open. Register addresses are the byte offsets of the ARM Debug
 // Interface specification (DP: 0x0, 0x4, 0x8, 0xC; AP: 0x00 to 0xFC).
 class DebugProbe {
@@ -68,7 +76,10 @@ public:
     virtual uint32_t readAp(uint8_t ap, uint8_t address) = 0;
     virtual void writeAp(uint8_t ap, uint8_t address, uint32_t value) = 0;
 
-    // Memory of the chip in 32-bit words, through access port 0. Addresses are multiples of 4.
+    // The port for all memory accesses that follow. Without it, port 0 is used.
+    virtual void useMemoryPort(const MemoryPort&) {}
+
+    // Memory of the chip in 32-bit words. Addresses are multiples of 4.
     virtual void readMemory(uint32_t address, uint32_t* words, size_t count) = 0;
     virtual void writeMemory(uint32_t address, const uint32_t* words, size_t count) = 0;
 

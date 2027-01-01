@@ -28,6 +28,7 @@ public:
     void writeDp(uint8_t address, uint32_t value) override;
     uint32_t readAp(uint8_t ap, uint8_t address) override;
     void writeAp(uint8_t ap, uint8_t address, uint32_t value) override;
+    void useMemoryPort(const MemoryPort& port) override { m_memoryPort = port.number; }
     void readMemory(uint32_t address, uint32_t* words, size_t count) override;
     void writeMemory(uint32_t address, const uint32_t* words, size_t count) override;
     void writeHalfword(uint32_t address, uint16_t value) override;
@@ -55,6 +56,7 @@ private:
     bool m_attached = false;
     uint32_t m_speedKhz = 1000;
     std::vector<uint8_t> m_openPorts;
+    uint8_t m_memoryPort = 0;  // the ST-Link finds out by itself whether an access has to be secure
 };
 
 }  // namespace native
