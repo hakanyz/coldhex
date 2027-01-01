@@ -538,4 +538,15 @@ if(COLDHEX_BUILD_TESTS)
     target_include_directories(tst_programoptions PRIVATE src)
     target_link_libraries(tst_programoptions PRIVATE Qt6::Widgets Qt6::Test)
     add_test(NAME tst_programoptions COMMAND tst_programoptions)
+
+    add_executable(tst_probeselector
+        tests/tst_probeselector.cpp
+        tests/MockEngine.h
+        src/ui/ProbeSelector.cpp
+        src/ui/ProbeSelector.h
+        src/engine/IProgrammerEngine.h
+    )
+    target_include_directories(tst_probeselector PRIVATE src tests)
+    target_link_libraries(tst_probeselector PRIVATE coldhex_native Qt6::Widgets Qt6::Test)
+    add_test(NAME tst_probeselector COMMAND tst_probeselector)
 endif()

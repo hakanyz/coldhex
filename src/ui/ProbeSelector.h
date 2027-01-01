@@ -28,8 +28,12 @@ public:
 
     // VID:PID[:serial] of the selected probe; empty means any.
     QString selector() const;
+    // The probe to remember for the next start, also while it is not plugged in.
     QString label() const;
+    // Selects this probe, now or as soon as it is found.
     void restore(const QString& label);
+    // The user works with the selected probe: stay with it when others come and go.
+    void keepSelected();
 
 signals:
     void message(const QString& level, const QString& text);
@@ -59,6 +63,7 @@ private:
     bool m_listSeen = false;
     bool m_lastError = false;
     bool m_refreshPending = false;
+    QString m_wanted;  // label of the probe the user chose or used last
     QStringList m_lastKeys;
     QStringList m_lastUsbKeys;
     int m_safetyTick = 0;

@@ -23,6 +23,7 @@ Artery AT32, NXP, Nordic, TI and more – in one window.
   outside the chip's flash are refused.
 - Files that are rebuilt on disk are reloaded and marked *Updated* until they have been programmed
 - Lock and Unlock for read-out protection level 1. The permanent level 2 is never written.
+- For production: *Lock after programming*, in the menu of the Program button, writes, verifies and locks a board with one click
 
 **Working with many boards**
 
