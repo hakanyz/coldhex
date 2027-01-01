@@ -622,6 +622,71 @@ private slots:
         QCOMPARE(csw.at(1), secureAllowed ? 0x23000012u : 0x63000012u);
     }
 
+    void cmsisDapWakesAndCallsAChip() {
+        // Collects the bits that are sent, and answers only after the wake-up code.
+        std::vector<Bytes> sent;
+        std::vector<uint32_t> selects;
+        bool awake = false;
+        CmsisDapProbe probe(std::make_unique<ScriptedPipe>([&](const Bytes& c) -> Bytes {
+            if (c[0] == 0x00) return {0, 0};
+            if (c[0] == 0x02) return {2, 1};
+            if (c[0] == 0x12) {
+                sent.emplace_back(c.begin() + 1, c.end());
+                if (c[1] == 12 && c[2] == 0xA0 && c[3] == 0x01) awake = true;
+                return {0x12, 0};
+            }
+            if (c[0] != 0x05) return {c[0], 0};
+            if (!awake) return {5, 0, 7};  // nobody there
+            Bytes answer{5, c[2], 1};
+            size_t at = 3;
+            for (int i = 0; i < c[2]; ++i) {
+                const uint8_t request = c[at++];
+                if (request & 0x02) {
+                    answer.insert(answer.end(), {0, 0, 0, 0xF0});  // powered up
+                    continue;
+                }
+                if (request == 0x08) selects.push_back(c[at] | c[at + 1] << 8 | c[at + 2] << 16 | uint32_t(c[at + 3]) << 24);
+                at += 4;
+            }
+            return answer;
+        }), "fake");
+        probe.attach();
+        QVERIFY(awake);
+        const auto called = [&]() { return std::count_if(sent.begin(), sent.end(), [](const Bytes& b) { return b[0] == 8 && b[1] == 0x99; }); };
+        QCOMPARE(int(called()), 0);  // a chip of its own is not called by number
+
+        probe.useMemoryPort({0, true, 0xF0002000});  // the newer debug port has addresses
+        selects.clear();
+        probe.readWord(0x20000000);
+        QCOMPARE(selects, (std::vector<uint32_t>{0xF0002D00}));
+
+        sent.clear();
+        probe.useTarget(0x01002927);
+        probe.attach();
+        QCOMPARE(int(called()), 1);
+        const auto request = std::find_if(sent.begin(), sent.end(), [](const Bytes& b) { return b[0] == 8 && b[1] == 0x99; });
+        QCOMPARE(int((request + 1)->at(0)), 5);                                  // time for the missing answer
+        QVERIFY(*(request + 2) == (Bytes{32, 0x27, 0x29, 0x00, 0x01}));
+        QVERIFY(*(request + 3) == (Bytes{1, 0}));                                // 8 ones: even
+    }
+
+    void anStLinkSaysWhatItCannotReach() {
+        StLinkProbe probe(stLink([](const Bytes&) -> Bytes { return {}; }));
+        QVERIFY_EXCEPTION_THROWN(probe.useMemoryPort({0, true, 0xF0002000}), ProbeError);
+        QVERIFY_EXCEPTION_THROWN(probe.useTarget(0x01002927), ProbeError);
+        probe.useTarget(0);
+    }
+
+    void restartsThroughAnotherPort() {
+        FakeChipProbe probe;
+        ArmTarget target(probe, ChipAccess::forChip("PSC3M3EDABQ1", "armv8m", 0, 0xF0002000));
+        target.connect(ConnectMode::Normal);
+        target.resetAndHalt();
+        QVERIFY(target.isHalted());
+        QCOMPARE(probe.others[std::make_pair(0, 0x52200410u)], 1u);
+        QCOMPARE(probe.port.address, 0xF0002000u);  // and back at the core
+    }
+
     void failedConnectReleasesTheResetPin() {
         FakeChipProbe probe;
         probe.failAttach = true;

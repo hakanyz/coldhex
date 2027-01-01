@@ -45,7 +45,7 @@ public:
     bool handlesTarget(const TargetSettings& settings) override;
     // Whether the engine can connect to such a chip: one with the usual debug port that needs no
     // steps of its own for it.
-    static bool canServe(const QString& chipName, const QString& core, int accessPort);
+    static bool canServe(const QString& chipName, const QString& core, int accessPort, quint32 portAddress);
     void programFile(const QString& filePath, uint32_t baseAddress, bool verify = true) override;
     void verifyFile(const QString& filePath, uint32_t baseAddress) override;
     void readMemory(uint64_t address, uint64_t byteCount, const QString& outputFile) override;

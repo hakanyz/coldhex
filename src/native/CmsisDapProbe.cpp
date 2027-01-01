@@ -138,12 +138,20 @@ void CmsisDapProbe::attach() {
 
     // From the ARM Debug Interface specification: line reset, the code that switches a combined
     // JTAG/SWD port to SWD, line reset, idle. Then the ID has to be read first.
-    const Bytes lineReset(7, 0xFF);
-    sendBits(lineReset, 56);
-    sendBits({0x9E, 0xE7}, 16);
-    sendBits(lineReset, 56);
-    sendBits({0x00}, 8);
-    readDp(DP_IDCODE);
+    if (m_targetSelect == 0) {
+        try {
+            sendLineReset();
+            sendBits({0x9E, 0xE7}, 16);
+            readId();
+        } catch (const ProbeError& error) {
+            if (error.kind() != ProbeError::Kind::NoTarget) throw;
+            wakeFromDormant();  // newer chips sleep until they are called with a special code
+            readId();
+        }
+    } else {
+        wakeFromDormant();
+        readId();
+    }
 
     writeDp(DP_ABORT, kClearErrors);
     writeDp(DP_SELECT, 0);
@@ -153,6 +161,50 @@ void CmsisDapProbe::attach() {
         if (std::chrono::steady_clock::now() > end) {
             throw ProbeError(ProbeError::Kind::NoTarget, "the debug port of the chip cannot be powered up");
         }
+    }
+}
+
+void CmsisDapProbe::sendLineReset() {
+    sendBits(Bytes(7, 0xFF), 56);
+}
+
+// Line reset, the number of the chip when several share the wire, idle, and the ID.
+void CmsisDapProbe::readId() {
+    sendLineReset();
+    sendBits({0x00}, 8);
+    if (m_targetSelect != 0) {
+        // A write to TARGETSEL. No chip answers it, so it is sent as plain bits: the request, 5
+        // clocks for the answer that does not come, the value and its parity.
+        sendBits({0x99}, 8);
+        sendBits({0x00}, 5);
+        Bytes value;
+        appendWord(value, m_targetSelect);
+        sendBits(value, 32);
+        uint32_t parity = m_targetSelect;
+        for (int shift : {16, 8, 4, 2, 1}) parity ^= parity >> shift;
+        sendBits({uint8_t(parity & 1)}, 1);
+        sendBits({0x00}, 8);
+    }
+    readDp(DP_IDCODE);
+}
+
+// From JTAG or the "dormant" state to SWD (ARM Debug Interface specification ADIv6, B5.3).
+void CmsisDapProbe::wakeFromDormant() {
+    sendLineReset();
+    sendBits({0xBA, 0xBB, 0xBB, 0x33}, 31);
+    sendBits({0xFF}, 8);
+    sendBits({0x92, 0xF3, 0x09, 0x62, 0x95, 0x2D, 0x85, 0x86, 0xE9, 0xAF, 0xDD, 0xE3, 0xA2, 0x0E, 0xBC, 0x19}, 128);
+    sendBits({0xA0, 0x01}, 12);
+}
+
+void CmsisDapProbe::resetWithLinesHigh() {
+    connectPort();
+    constexpr uint8_t kLines = 0x03;  // SWCLK and SWDIO
+    for (const uint8_t level : {kLines, uint8_t(kLines | kPinReset)}) {
+        Bytes request{DAP_SWJ_PINS, level, uint8_t(kLines | kPinReset)};
+        appendWord(request, 1000);
+        command(request, 2);
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
     }
 }
 
@@ -223,9 +275,30 @@ void CmsisDapProbe::writeDp(uint8_t address, uint32_t value) {
     if (address == DP_SELECT) m_select = value;
 }
 
+void CmsisDapProbe::select(uint32_t value) {
+    if (m_select != value) writeDp(DP_SELECT, value);
+}
+
 void CmsisDapProbe::selectBank(uint8_t ap, uint8_t address) {
-    const uint32_t wanted = uint32_t(ap) << 24 | (address & 0xF0u);
-    if (m_select != wanted) writeDp(DP_SELECT, wanted);
+    select(uint32_t(ap) << 24 | (address & 0xF0u));
+}
+
+// The registers of a memory port are the same in ADIv6, but start at 0xD00 of its address.
+void CmsisDapProbe::selectMemoryPort(uint8_t address) {
+    if (m_memoryPort.address != 0) select(m_memoryPort.address | 0xD00 | (address & 0xF0u));
+    else selectBank(m_memoryPort.number, address);
+}
+
+uint32_t CmsisDapProbe::readMemoryPort(uint8_t address) {
+    selectMemoryPort(address);
+    return transfer(uint8_t(kAccessPort | kRead | (address & 0x0C)), 0);
+}
+
+void CmsisDapProbe::writeMemoryPort(uint8_t address, uint32_t value) {
+    m_nextAddress.reset();
+    if (address == AP_CSW) m_wordAccess = false;
+    selectMemoryPort(address);
+    transfer(uint8_t(kAccessPort | (address & 0x0C)), value);
 }
 
 uint32_t CmsisDapProbe::readAp(uint8_t ap, uint8_t address) {
@@ -252,11 +325,11 @@ void CmsisDapProbe::useMemoryPort(const MemoryPort& port) {
 void CmsisDapProbe::prepareMemoryAccess() {
     if (!m_wordAccess) {
         m_security = 0;
-        if (m_memoryPort.trustZone && (readAp(m_memoryPort.number, AP_CSW) & kSecureAllowed) == 0) m_security = kNotSecure;
-        writeAp(m_memoryPort.number, AP_CSW, kWordAccess | m_security);
+        if (m_memoryPort.trustZone && (readMemoryPort(AP_CSW) & kSecureAllowed) == 0) m_security = kNotSecure;
+        writeMemoryPort(AP_CSW, kWordAccess | m_security);
         m_wordAccess = true;
     }
-    selectBank(m_memoryPort.number, AP_DRW);
+    selectMemoryPort(AP_DRW);
 }
 
 // After a block the chip already points at the next word, except at the end of a window.
@@ -266,7 +339,7 @@ bool CmsisDapProbe::addressIsSet(uint32_t address) const {
 
 void CmsisDapProbe::writeHalfword(uint32_t address, uint16_t value) {
     prepareMemoryAccess();  // finds out about m_security
-    writeAp(m_memoryPort.number, AP_CSW, kHalfwordAccess | m_security);  // the next word access sets it back
+    writeMemoryPort(AP_CSW, kHalfwordAccess | m_security);  // the next word access sets it back
     // The value travels on the half of the 32-bit bus that belongs to the address.
     transferAll({{uint8_t(kAccessPort | AP_TAR), address},
                  {uint8_t(kAccessPort | AP_DRW), uint32_t(value) << (8 * (address & 2))},
@@ -311,7 +384,7 @@ void CmsisDapProbe::readMemory(uint32_t address, uint32_t* words, size_t count) 
             m_nextAddress = address;
             continue;
         }
-        if (!addressIsSet(address)) writeAp(m_memoryPort.number, AP_TAR, address);
+        if (!addressIsSet(address)) writeMemoryPort(AP_TAR, address);
         const Bytes answer = command({DAP_TRANSFER_BLOCK, 0, uint8_t(part), uint8_t(part >> 8),
                                       uint8_t(kAccessPort | kRead | AP_DRW)}, 4, 4 + 4 * part);
         checkAcknowledge(answer[3]);
@@ -342,7 +415,7 @@ void CmsisDapProbe::writeMemory(uint32_t address, const uint32_t* words, size_t 
             m_nextAddress = address;
             continue;
         }
-        if (!addressIsSet(address)) writeAp(m_memoryPort.number, AP_TAR, address);
+        if (!addressIsSet(address)) writeMemoryPort(AP_TAR, address);
         Bytes request{DAP_TRANSFER_BLOCK, 0, uint8_t(part), uint8_t(part >> 8), uint8_t(kAccessPort | AP_DRW)};
         for (size_t i = 0; i < part; ++i) appendWord(request, words[i]);
         const Bytes answer = command(request, 4);

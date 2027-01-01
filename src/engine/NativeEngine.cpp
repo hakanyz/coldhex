@@ -270,11 +270,12 @@ NativeEngine::Outcome NativeEngine::run(const TargetSettings& settings, const Wo
         }
         QString chipError;
         std::optional<DatabaseChip> chip = m_chips.find(settings.chipName, settings.chipDescriptionPath, &chipError);
-        if (chip && chip->accessPort < 0) {
+        if (chip && chip->accessPort < 0 && chip->portAddress == 0) {
             throw ProbeError(ProbeError::Kind::Unsupported, "ColdHex's own engine does not support the debug port of this chip yet.");
         }
         native::ChipAccess access;
-        if (chip) access = native::ChipAccess::forChip(chip->name.toStdString(), chip->core.toStdString(), uint8_t(chip->accessPort));
+        if (chip) access = native::ChipAccess::forChip(chip->name.toStdString(), chip->core.toStdString(), uint8_t(std::max(0, chip->accessPort)),
+                                                             chip->portAddress);
         const std::unique_ptr<native::DebugProbe> probe = openProbe(settings.probeId);
         probe->setSpeed(settings.speedKhz);
         native::ArmTarget target(*probe, access);
@@ -381,14 +382,14 @@ void NativeEngine::checkTargetConnection() {
     }, Qt::QueuedConnection);
 }
 
-bool NativeEngine::canServe(const QString& chipName, const QString& core, int accessPort) {
-    if (accessPort < 0) return false;  // ADIv6
+bool NativeEngine::canServe(const QString& chipName, const QString& core, int accessPort, quint32 portAddress) {
+    if (accessPort < 0 && portAddress == 0) return false;  // the data does not say where the core is
     if (core != "armv6m" && core != "armv7m" && core != "armv7em" && core != "armv8m") return false;
     // These need steps of their own to connect or to restart, such as switching on clocks, waking a
     // mailbox or working around a boot program. probe-rs knows them (its "vendor" folder).
     static const char* const special[] = {
-        "STM32N6", "GD32H7", "N32H7", "XMC1", "TLE98", "TLE99", "PSC3", "PSE8", "PIC32CM", "OL23", "S32K3", "MKL82",
-        "RP2040", "RP235", "CC13", "CC23", "CC26", "CC27", "MAX32690", "BS21", "ASR6601"};
+        "STM32N6", "GD32H7", "N32H7", "XMC1", "PIC32CM", "OL23", "S32K3", "MKL82",
+        "CC13", "CC23", "CC26", "CC27", "MAX32690", "BS21", "ASR6601"};
     return std::none_of(std::begin(special), std::end(special),
                         [&](const char* prefix) { return chipName.startsWith(QLatin1String(prefix), Qt::CaseInsensitive); });
 }
@@ -400,7 +401,7 @@ bool NativeEngine::handlesTarget(const TargetSettings& settings) {
     const QString question = name + "\n" + settings.chipDescriptionPath;
     if (question != m_askedChip) {
         const std::optional<DatabaseChip> chip = m_memoryMaps.find(name, settings.chipDescriptionPath);
-        m_servesAskedChip = chip && canServe(chip->name, chip->core, chip->accessPort);
+        m_servesAskedChip = chip && canServe(chip->name, chip->core, chip->accessPort, chip->portAddress);
         m_askedChip = question;
     }
     return m_servesAskedChip;
@@ -418,7 +419,7 @@ void NativeEngine::requestChipList() {
     QMetaObject::invokeMethod(m_worker, [this]() {
         QList<ChipEntry> chips;
         for (const ChipDatabase::Entry& e : m_chips.chips()) {
-            if (!canServe(e.name, e.core, e.accessPort)) continue;
+            if (!canServe(e.name, e.core, e.accessPort, e.portAddress)) continue;
             // The chips of resources/chips are added by ChipSelector together with the user's files.
             chips.append({e.family, e.name, QString()});
         }

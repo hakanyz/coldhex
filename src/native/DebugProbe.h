@@ -1,10 +1,12 @@
 #pragma once
 
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <optional>
 #include <stdexcept>
 #include <string>
+#include <thread>
 #include <vector>
 
 // ColdHex's own probe drivers, written in plain C++17 (no Qt, no third-party library).
@@ -45,8 +47,11 @@ private:
 struct MemoryPort {
     uint8_t number = 0;
     bool trustZone = false;  // an ARMv8-M core, where every access is either secure or not
+    uint32_t address = 0;    // chips with the newer debug port (ADIv6) have addresses instead of numbers
 
-    bool operator==(const MemoryPort& other) const { return number == other.number && trustZone == other.trustZone; }
+    bool operator==(const MemoryPort& other) const {
+        return number == other.number && trustZone == other.trustZone && address == other.address;
+    }
 };
 
 // One debug probe that is open. Register addresses are the byte offsets of the ARM Debug
@@ -67,6 +72,14 @@ public:
     // Starts SWD and powers up the debug port. Throws NoTarget when no chip answers.
     virtual void attach() = 0;
     virtual void detach() = 0;
+
+    // For chips that share one SWD wire: the number attach() has to call. 0 = a chip of its own.
+    virtual void useTarget(uint32_t targetSelect) {
+        if (targetSelect != 0) throw ProbeError(ProbeError::Kind::Unsupported, "this chip needs a CMSIS-DAP probe; this probe cannot address it");
+    }
+    // Resets the chip while SWDIO and SWCLK are high, where the probe can do that; otherwise only
+    // the reset pin is used.
+    virtual void resetWithLinesHigh();
 
     // Drives the reset pin (nRST): true holds the chip in reset. Works before attach() too.
     virtual void setReset(bool asserted) = 0;
@@ -109,5 +122,12 @@ public:
     }
     void writeWord(uint32_t address, uint32_t value) { writeMemory(address, &value, 1); }
 };
+
+inline void DebugProbe::resetWithLinesHigh() {
+    setReset(true);
+    std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    setReset(false);
+    std::this_thread::sleep_for(std::chrono::milliseconds(10));
+}
 
 }  // namespace native

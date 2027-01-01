@@ -50,6 +50,18 @@ struct ChipAccess {
     std::vector<PortWrite> openPorts;
     std::vector<PortWrite> closePorts;
 
+    // Several chips or cores on one SWD wire: the number that calls this one.
+    uint32_t targetSelect = 0;
+    // The chip lets a debugger in only when SWDIO and SWCLK are high while it starts.
+    bool openWithLinesHigh = false;
+    // A register of another port that restarts the chip, instead of the usual request.
+    struct Restart {
+        MemoryPort port;
+        uint32_t address;
+        uint32_t value;
+    };
+    std::optional<Restart> restart;
+
     // NXP: after a reset the boot program closes the way to the core until a debugger asks for it
     // at this port, the "debug mailbox".
     std::optional<uint8_t> mailboxPort;
@@ -66,8 +78,9 @@ struct ChipAccess {
     // until it is done.
     std::optional<uint32_t> readyWhenNotZero;
 
-    // `core` is the type of the main core, for example "armv7em"; `accessPort` its debug port.
-    static ChipAccess forChip(const std::string& chipName, const std::string& core, uint8_t accessPort);
+    // `core` is the type of the main core, for example "armv7em"; `accessPort` the number of its
+    // debug port, or `portAddress` its address on chips with the newer kind (ADIv6).
+    static ChipAccess forChip(const std::string& chipName, const std::string& core, uint8_t accessPort, uint32_t portAddress = 0);
 };
 
 }  // namespace native

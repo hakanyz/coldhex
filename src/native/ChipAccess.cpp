@@ -9,9 +9,10 @@ namespace native {
 // The addresses are those of the DBGMCU unit in ST's reference manuals (RM0433, RM0477, RM0456), of
 // Microchip's DSU and of Infineon's SCU;
 // what Silicon Labs and Nordic chips need is known from probe-rs. Checked against probe-rs, which is under the MIT or Apache-2.0 licence.
-ChipAccess ChipAccess::forChip(const std::string& chipName, const std::string& core, uint8_t accessPort) {
+ChipAccess ChipAccess::forChip(const std::string& chipName, const std::string& core, uint8_t accessPort, uint32_t portAddress) {
     ChipAccess access;
     access.port.number = accessPort;
+    access.port.address = portAddress;
     access.port.trustZone = core == "armv8m";
 
     std::string name = chipName;
@@ -40,6 +41,21 @@ ChipAccess ChipAccess::forChip(const std::string& chipName, const std::string& c
         access.beforeRestart.push_back({0x50004010, 0x00000F00, 0});  // STCON.SWCON: start from flash
         access.beforeRestart.push_back({0x50004408, 0xFFFFFFFF, 1});  // RSTCLR: forget the last reset, or it starts as after power-on
         access.readyWhenNotZero = 0x50004000;                         // the ID of the system control unit
+    } else if (is({"RP2040"})) {
+        access.targetSelect = 0x01002927;  // core 0
+        access.resetPin = ChipAccess::ResetPin::Ignore;
+    } else if (is({"RP235"})) {
+        access.resetPin = ChipAccess::ResetPin::Ignore;
+    } else if (is({"TLE98", "TLE99"})) {
+        access.openWithLinesHigh = true;
+        access.resetPin = ChipAccess::ResetPin::Ignore;
+    } else if (is({"PSC3"})) {
+        access.resetPin = ChipAccess::ResetPin::Ignore;
+        access.restart = ChipAccess::Restart{{0, true, 0xF0000000}, 0x52200410, 1};  // RES_SOFT_CTL, through the system port
+        access.bootMilliseconds = 400;
+    } else if (is({"PSE8"})) {
+        access.resetPin = ChipAccess::ResetPin::Ignore;
+        access.bootMilliseconds = 500;
     } else if (is({"MSPM0", "MSPS"})) {
         // DPREC0 of the power port: stay awake (FORCEACTIVE, INHIBITSLEEP) while a debugger is there.
         access.openPorts.push_back({4, 0x00, 0x00180008});

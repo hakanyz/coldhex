@@ -161,6 +161,8 @@ void ArmTarget::disconnect() {
 }
 
 void ArmTarget::attach() {
+    m_probe.useTarget(m_access.targetSelect);
+    if (m_access.openWithLinesHigh) m_probe.resetWithLinesHigh();
     m_probe.attach();
     m_connected = true;
     if (!m_access.openPorts.empty()) {
@@ -344,11 +346,17 @@ bool ArmTarget::resetPinHoldsChip() {
 
 void ArmTarget::requestSystemReset() {
     try {
-        m_probe.writeWord(AIRCR, RESET_REQUEST);
+        if (m_access.restart) {
+            m_probe.useMemoryPort(m_access.restart->port);
+            m_probe.writeWord(m_access.restart->address, m_access.restart->value);
+        } else {
+            m_probe.writeWord(AIRCR, RESET_REQUEST);
+        }
     } catch (const ProbeError& error) {
         // Some chips restart before they confirm the write. A lost probe is a real error.
         if (error.kind() == ProbeError::Kind::Usb) throw;
     }
+    m_probe.useMemoryPort(m_access.port);
     std::this_thread::sleep_for(kResetSettle);
 }
 

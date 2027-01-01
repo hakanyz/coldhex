@@ -22,6 +22,8 @@ public:
     void attach() override;
     void detach() override;
     void setReset(bool asserted) override;
+    void useTarget(uint32_t targetSelect) override { m_targetSelect = targetSelect; }
+    void resetWithLinesHigh() override;
 
     uint32_t readDp(uint8_t address) override;
     void writeDp(uint8_t address, uint32_t value) override;
@@ -54,6 +56,13 @@ private:
     std::vector<uint32_t> transferAll(const std::vector<Access>& accesses);
     void checkAcknowledge(uint8_t answer);
     void selectBank(uint8_t ap, uint8_t address);
+    void select(uint32_t value);
+    void selectMemoryPort(uint8_t address);
+    uint32_t readMemoryPort(uint8_t address);
+    void writeMemoryPort(uint8_t address, uint32_t value);
+    void sendLineReset();
+    void wakeFromDormant();
+    void readId();
     void prepareMemoryAccess();
     bool addressIsSet(uint32_t address) const;
 
@@ -64,6 +73,7 @@ private:
     uint32_t m_speedKhz = 1000;
     bool m_portOpen = false;
     std::optional<uint32_t> m_select;  // the DP SELECT value the chip has now
+    uint32_t m_targetSelect = 0;
     MemoryPort m_memoryPort;
     uint32_t m_security = 0;           // CSW bit for accesses that are not secure, when needed
     bool m_wordAccess = false;         // the memory port is set to 32-bit access with counting addresses

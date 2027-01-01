@@ -240,6 +240,13 @@ void StLinkProbe::writeAp(uint8_t ap, uint8_t address, uint32_t value) {
     writeRegister(ap, address, value);
 }
 
+void StLinkProbe::useMemoryPort(const MemoryPort& port) {
+    if (port.address != 0) {
+        throw ProbeError(ProbeError::Kind::Unsupported, "an ST-Link cannot reach this chip; it needs a CMSIS-DAP probe");
+    }
+    m_memoryPort = port.number;
+}
+
 void StLinkProbe::clearStickyErrors() {
     // Without this every later access fails too; old firmware does not do it by itself.
     try {
