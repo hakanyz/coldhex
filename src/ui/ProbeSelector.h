@@ -12,7 +12,7 @@ class QComboBox;
 class QTimer;
 class QWidget;
 
-// The probe box. It shows the debug probes probe-rs can see and keeps the list current: it looks
+// The probe box. It shows the debug probes that are plugged in and keeps the list current: it looks
 // again when USB devices come and go (Windows reports this itself, on Linux /sys/bus/usb is
 // watched), when the window is activated, and now and then as a safety net.
 class ProbeSelector : public QObject {
@@ -26,7 +26,7 @@ public:
     // Looks for probes now. `verbose` writes the result to the console even when nothing changed.
     void refresh(bool verbose);
 
-    // VID:PID[:serial] of the selected probe; empty lets probe-rs pick.
+    // VID:PID[:serial] of the selected probe; empty means any.
     QString selector() const;
     QString label() const;
     void restore(const QString& label);

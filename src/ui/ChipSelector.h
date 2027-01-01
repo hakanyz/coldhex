@@ -10,8 +10,8 @@ class QComboBox;
 class QStringListModel;
 class QWidget;
 
-// The manufacturer and model boxes and everything behind them: the chips probe-rs knows, the
-// chips of bundled and user-added chip description files, searching while typing, and checking
+// The manufacturer and model boxes and everything behind them: the chips ColdHex knows, the
+// chips of user-added chip description files, searching while typing, and checking
 // that a chip name is valid before it is used.
 class ChipSelector : public QObject {
     Q_OBJECT
@@ -66,7 +66,7 @@ private:
     IProgrammerEngine* m_engine;
     QStringListModel* m_chipNames;
 
-    QList<ChipEntry> m_builtinChips;  // reported by probe-rs
+    QList<ChipEntry> m_builtinChips;  // reported by the engine
     QList<ChipEntry> m_chips;         // built-in plus chip description files
     QStringList m_customChipFiles;
     bool m_builtinChipsLoaded = false;

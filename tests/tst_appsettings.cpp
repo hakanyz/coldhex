@@ -11,7 +11,6 @@ private slots:
         QTemporaryDir dir;
         QSettings s(dir.filePath("empty.ini"), QSettings::IniFormat);
         QVERIFY(!AppSettings::load(s).hasSaved);
-        QVERIFY(AppSettings::load(s).useNativeEngine);  // also for those who update from a version without it
     }
 
     void roundTripsAllValues() {
@@ -22,7 +21,6 @@ private slots:
         in.manufacturer = "GD32";
         in.chip = "GD32F303CG";
         in.probe = "J-Link";
-        in.interfaceName = "SWD";
         in.speedKhz = 2000;
         in.slot1Path = "C:/fw/boot.hex";
         in.slot2Path = "C:/fw/app.bin";
@@ -33,7 +31,6 @@ private slots:
         in.verifyAfterFlash = false;
         in.resetAfterFlash = false;
         in.connectUnderReset = true;
-        in.useNativeEngine = false;  // not the default
         in.geometry = QByteArray("\x01\x02\x03", 3);
         in.windowState = QByteArray("\x0A\x0B", 2);
 
@@ -48,7 +45,6 @@ private slots:
         QCOMPARE(out.manufacturer, in.manufacturer);
         QCOMPARE(out.chip, in.chip);
         QCOMPARE(out.probe, in.probe);
-        QCOMPARE(out.interfaceName, in.interfaceName);
         QCOMPARE(out.speedKhz, in.speedKhz);
         QCOMPARE(out.slot1Path, in.slot1Path);
         QCOMPARE(out.slot2Path, in.slot2Path);
@@ -59,7 +55,6 @@ private slots:
         QCOMPARE(out.verifyAfterFlash, false);
         QCOMPARE(out.resetAfterFlash, false);
         QCOMPARE(out.connectUnderReset, true);
-        QCOMPARE(out.useNativeEngine, false);
         QCOMPARE(out.geometry, in.geometry);
         QCOMPARE(out.windowState, in.windowState);
     }

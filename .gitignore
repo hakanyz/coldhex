@@ -43,9 +43,3 @@ Desktop.ini
 # Private notes: only the demo GIF in docs/ is published
 docs/*
 !docs/demo.gif
-
-# Downloaded during packaging (probe-rs)
-third_party/
-
-# Rust build output of the coldhex-flash helper
-tools/**/target/

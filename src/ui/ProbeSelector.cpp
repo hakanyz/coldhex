@@ -1,5 +1,5 @@
 #include "ProbeSelector.h"
-#include "engine/UsbScanner.h"
+#include "native/UsbPipe.h"
 #include <QAbstractNativeEventFilter>
 #include <QComboBox>
 #include <QCoreApplication>
@@ -136,9 +136,8 @@ void ProbeSelector::onTimer() {
         return;
     }
 #ifndef Q_OS_WIN
-    const QList<UsbDevice> seen = UsbScanner::scan();
     QStringList keys;
-    for (const UsbDevice& d : seen) keys << d.id();
+    for (const native::ProbeDescription& p : native::listAttachedProbes()) keys << QString::fromStdString(p.path + "|" + p.serial);
     if (keys != m_lastUsbKeys) {
         m_lastUsbKeys = keys;
         scheduleRefresh();
@@ -148,7 +147,7 @@ void ProbeSelector::onTimer() {
     if (m_safetyTick++ % 5 == 0) scheduleRefresh();
 }
 
-// Fills the box with what probe-rs found. Automatic refreshes only write to the console when
+// Fills the box with the probes that were found. Automatic refreshes only write to the console when
 // the set of probes changed; a manual refresh always does.
 void ProbeSelector::onProbeListReady(bool success, const QList<ProbeInfo>& probes, const QString& error) {
     const bool verbose = m_verbose;
@@ -172,7 +171,7 @@ void ProbeSelector::onProbeListReady(bool success, const QList<ProbeInfo>& probe
     const QString previous = m_box->currentText();
     m_box->clear();
     if (probes.isEmpty()) {
-        // Empty data means "let probe-rs pick"; connecting will report the real error.
+        // Empty data means "any probe"; connecting will report the real error.
         m_box->addItem("(no probe detected)", QString());
         emit message("WARNING", "No debug probe detected. Check the USB connection and the probe driver (Help > System Check).");
         return;

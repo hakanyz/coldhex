@@ -5,8 +5,7 @@
 
 // Finds SEGGER's J-Link Commander (JLink.exe on Windows, JLinkExe on Linux). ColdHex cannot ship
 // it (SEGGER's licence does not allow that); it is there when the user has installed the J-Link
-// software, as most Keil users have. Without it ColdHex still reaches a J-Link through probe-rs,
-// which needs the WinUSB driver (Zadig).
+// software, as most Keil users have. Without it ColdHex cannot use a J-Link.
 class JLinkLocator {
 public:
     // Looks in `roots` for folders named JLink* (the newest version wins) that contain

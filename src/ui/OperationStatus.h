@@ -13,7 +13,7 @@ class QTimer;
 
 // Shows on the right of the status bar what the program is doing: the action, a progress bar and
 // the time it has taken. A single command (erase, read, connect, ...) has no known percentage
-// unless probe-rs prints one, so its bar runs as a busy animation until a percentage arrives.
+// unless the engine reports one, so its bar runs as a busy animation until a percentage arrives.
 // A flashing sequence reports its own steps and overall percentage. The message on the left of
 // the status bar is not touched.
 class OperationStatus : public QObject {

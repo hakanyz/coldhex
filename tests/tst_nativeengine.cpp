@@ -1,3 +1,4 @@
+#include <QSet>
 #include <QtTest>
 #include <QSignalSpy>
 #include <QTemporaryDir>
@@ -11,7 +12,7 @@ private:
     static QStringList folders() { return {COLDHEX_RESOURCES "/targets"}; }
 
 private slots:
-    void matchesTheProbeSelectorsOfProbeRs() {
+    void matchesProbeSelectors() {
         QVERIFY(NativeEngine::selectorMatches("", 0x0483, 0x3748, "X"));
         QVERIFY(NativeEngine::selectorMatches("0483:374B:066BFF", 0x0483, 0x374B, "066bff"));
         QVERIFY(NativeEngine::selectorMatches("0483:374B", 0x0483, 0x374B, "066BFF"));
@@ -48,8 +49,6 @@ private slots:
         QVERIFY(lists[0][0].toBool());
         const auto chips = lists[0][1].value<QList<ChipEntry>>();
         QVERIFY(chips.size() > 3900);
-        // These are left to probe-rs.
-        QVERIFY(std::none_of(chips.begin(), chips.end(), [](const ChipEntry& c) { return c.name.startsWith("CC1312"); }));
         QVERIFY(std::any_of(chips.begin(), chips.end(), [](const ChipEntry& c) { return c.name == "GD32F470ZG" && c.family == "GD32F4xx Series"; }));
         QVERIFY(std::any_of(chips.begin(), chips.end(), [](const ChipEntry& c) { return c.name == "Cortex-M4"; }));
 
@@ -59,25 +58,28 @@ private slots:
         QVERIFY(!engine.queryMemoryMap("NOTACHIP", {}).isValid());
     }
 
-    void knowsWhatItCannotDo() {
+    void listsOnlyWhatItCanConnectTo() {
         NativeEngine engine(folders() + QStringList{COLDHEX_RESOURCES "/chips"});
-        const auto handles = [&](const char* chip, DebugProtocol protocol = DebugProtocol::Swd) {
-            TargetSettings t;
-            t.chipName = chip;
-            t.protocol = protocol;
-            return engine.handlesTarget(t);
-        };
-        for (const char* chip : {"STM32F407VG", "stm32f407vgtx", "APM32F407VG", "GD32F470II", "STM32F103C8", "STM32G071RB", "STM32H743ZI",
-                                 "STM32H503CB", "STM32U575ZI", "STM32L552ZE", "STM32WBA52CG", "nRF52840_xxAA", "nRF5340_xxAA", "ATSAMD21G18A",
-                                 "MSPM0G3507", "LPC55S69JBD100", "MCXN947VDF", "RP2040",
-                                 "RP235x", "PSC3M3EDABQ1", "TLE9879QXW40", "Cortex-M4", ""}) {
-            QVERIFY2(handles(chip), chip);
+        QSignalSpy lists(&engine, &IProgrammerEngine::chipListReady);
+        engine.requestChipList();
+        QVERIFY(lists.wait(20000));
+        QSet<QString> names;
+        for (const ChipEntry& chip : lists[0][1].value<QList<ChipEntry>>()) names.insert(chip.name);
+        for (const char* chip : {"STM32F407VG", "APM32F407VG", "GD32F470II", "STM32F103C8", "STM32G071RB", "STM32H743ZI", "STM32H503CB", "nRF52840_xxAA",
+                                 "nRF5340_xxAA", "ATSAMD21G18A", "MSPM0G3507", "LPC55S69JBD100", "RP2040", "RP235x", "PSC3M3EDABQ1", "Cortex-M4"}) {
+            QVERIFY2(names.contains(chip), chip);
         }
-        QVERIFY(!handles("STM32F407VG", DebugProtocol::Jtag));
-        // Special steps, a debug port of the newer kind, not in the data at all.
-        for (const char* chip : {"CC1312R1F3", "STM32N657", "NOTACHIP"}) {
-            QVERIFY2(!handles(chip), chip);
+        for (const QString& name : names) {  // JTAG only, or steps that are missing
+            QVERIFY2(!name.startsWith("CC13") && !name.startsWith("STM32N6") && !name.startsWith("S32K3"), qPrintable(name));
         }
+    }
+
+    void aConnectionNoticesWhenItsProbeIsGone() {
+        const QStringList both{"0483:3748", "1366:0101:004294967295"};
+        QVERIFY(NativeEngine::probeStillListed("0483:3748", both));
+        QVERIFY(!NativeEngine::probeStillListed("0483:3748", {"1366:0101:004294967295"}));
+        QVERIFY(NativeEngine::probeStillListed("", {"0483:3748"}));  // any probe will do
+        QVERIFY(!NativeEngine::probeStillListed("", {}));
     }
 
     void showsProbesTheWayTheWindowNeedsThem() {
@@ -90,7 +92,7 @@ private slots:
         ProbeDescription jlink{ProbeFamily::JLink, 0x1366, 0x0101, "000069662500", "J-Link", "", "JLINKARM", false};
         const QList<ProbeInfo> list = NativeEngine::probesForList({link, noDriver, dap, hid, jlink});
         QCOMPARE(list.size(), 4);
-        QCOMPARE(list[0].displayName, QString("STLink V2-1"));  // the name probe-rs gives it
+        QCOMPARE(list[0].displayName, QString("STLink V2-1"));
         QCOMPARE(list[0].selector(), QString("0483:374B:066BFF"));
         QCOMPARE(list[1].selector(), QString("1209:0001:0030"));
         QCOMPARE(list[2].selector(), QString("0D28:0204:1"));
@@ -130,18 +132,17 @@ private slots:
         QCOMPARE(finished.last()[0].toBool(), false);
     }
 
-    void jtagIsRefusedWithAReason() {
+    void aChipItCannotConnectToIsRefusedWithAReason() {
         NativeEngine engine(folders());
         TargetSettings settings;
-        settings.chipName = "STM32F407VG";
-        settings.protocol = DebugProtocol::Jtag;
+        settings.chipName = "CC1312R";
         engine.configureTarget(settings);
         QStringList texts;
         connect(&engine, &IProgrammerEngine::logMessage, this, [&](const QString& text) { texts << text; });
         QSignalSpy finished(&engine, &IProgrammerEngine::operationFinished);
         engine.eraseTarget();
         QVERIFY(finished.wait(10000));
-        QVERIFY(texts.join('\n').contains("SWD only"));
+        QVERIFY(texts.join('\n').contains("JTAG"));
     }
 
     void canBeDestroyedWhileItWorks() {

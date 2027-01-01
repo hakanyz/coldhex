@@ -28,7 +28,7 @@ struct ProbeInfo {
     QString productId;
     QString serialNumber;
 
-    // Value accepted by probe-rs --probe: VID:PID or VID:PID:Serial.
+    // VID:PID or VID:PID:Serial.
     QString selector() const {
         QString s = vendorId + ":" + productId;
         if (!serialNumber.isEmpty()) s += ":" + serialNumber;
@@ -36,15 +36,12 @@ struct ProbeInfo {
     }
 };
 
-enum class DebugProtocol { Swd, Jtag };
-
-// Everything a probe-rs command needs to know about the target and the way to reach it.
+// Everything an engine needs to know about the target and the way to reach it.
 struct TargetSettings {
     QString chipName;
     uint32_t speedKhz = 4000;
-    QString probeId;               // VID:PID[:serial], empty = let probe-rs pick
-    QString chipDescriptionPath;   // YAML for chips probe-rs does not know
-    DebugProtocol protocol = DebugProtocol::Swd;
+    QString probeId;               // VID:PID[:serial], empty = any probe
+    QString chipDescriptionPath;   // the user's own YAML file, empty for a chip ColdHex knows
     bool connectUnderReset = false;
 };
 
@@ -76,12 +73,6 @@ public:
     virtual void unlockTarget() = 0;
     // Sets the read-out protection to level 1 (never level 2). Reading the flash fails afterwards.
     virtual void lockTarget() = 0;
-    // False when this engine cannot work with this chip or this way of connecting to it, but another
-    // engine might.
-    virtual bool handlesTarget(const TargetSettings&) { return true; }
-    // False when lockTarget() and unlockTarget() of this engine cannot serve this chip, but another
-    // engine might.
-    virtual bool handlesProtectionOf(const QString&) const { return true; }
     // Asks what Lock and Unlock can do for a chip (no probe needed). The answer arrives through
     // capabilitiesReady(); engines that cannot tell never answer, and the window keeps the buttons on.
     virtual void requestCapabilities(const QString& chipName) = 0;

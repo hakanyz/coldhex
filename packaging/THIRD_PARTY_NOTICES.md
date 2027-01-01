@@ -16,26 +16,14 @@ other contributors, and is dynamically linked: the Qt libraries are separate fil
   The Linux packages use the Qt 6 libraries of the Linux distribution.
 - More information: https://www.qt.io/licensing
 
-## probe-rs (MIT or Apache-2.0)
+## Chip data of the probe-rs project (MIT or Apache-2.0)
 
-The command line tools of probe-rs are dual-licensed under the MIT and Apache-2.0 licences
-(`probe-rs-LICENSE-MIT`, `probe-rs-LICENSE-APACHE` in this package).
-https://github.com/probe-rs/probe-rs
-
-The `coldhex-flash` helper (`tools/coldhex-flash`) is linked with the probe-rs library and 152
-other Rust crates (`tools/coldhex-flash/Cargo.lock` lists them with their versions). probe-rs
-itself is covered by the licences above. The other crates are under permissive licences: MIT,
-Apache-2.0, BSD-2-Clause, Zlib, Unlicense, CC0-1.0, 0BSD, BSL-1.0 and Unicode-3.0, usually as a
-choice between several of them (crates that also offer the GPL are used under MIT). The one
-exception is `serialport` (MPL-2.0, https://github.com/serialport/serialport-rs), which is used
-unmodified; its source is available at that address. The licence text and copyright notice of
-each crate are in its source package on https://crates.io.
-
-## Chip descriptions of probe-rs (MIT or Apache-2.0)
-
-The files in `resources/targets`, which are built into the program, come from probe-rs
-(Copyright (c) 2019 probe-rs) and are covered by the same two licences. They contain flash
-algorithms from the CMSIS-Packs of the chip makers.
+The files in `resources/targets`, which are built into the program, come from the probe-rs project
+(Copyright (c) 2019 probe-rs, https://github.com/probe-rs/probe-rs) and are dual-licensed under the
+MIT and Apache-2.0 licences (`chip-data-LICENSE-MIT`, `chip-data-LICENSE-APACHE` in this package).
+They contain flash algorithms from the CMSIS-Packs of the chip makers. What ColdHex's own C++ code in
+`src/native` knows about the USB commands of the ST-Link and about the special connection steps of some
+chips was checked against the same project. No part of its program is shipped with ColdHex.
 
 ## Chip descriptions for Geehy APM32 devices
 

@@ -44,7 +44,7 @@ struct DatabaseChip {
     // RAM the algorithm can run in.
     std::optional<native::RamArea> ramFor(const native::FlashAlgorithm& algorithm) const;
 
-    // Reads a chip out of a probe-rs target description (YAML). `name` is a chip or a part number.
+    // Reads a chip out of a chip description (YAML, the format of probe-rs). `name` is a chip or a part number.
     static std::optional<DatabaseChip> fromYaml(const QString& yaml, const QString& name, QString* error = nullptr);
 };
 

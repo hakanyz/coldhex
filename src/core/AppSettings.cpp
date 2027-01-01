@@ -15,7 +15,6 @@ UiSettings AppSettings::load(QSettings& settings) {
     v.manufacturer = settings.value("target/manufacturer").toString();
     v.chip = settings.value("target/chip").toString();
     v.probe = settings.value("target/probe").toString();
-    v.interfaceName = settings.value("target/interface").toString();
     v.speedKhz = settings.value("target/speedKhz", v.speedKhz).toInt();
 
     v.slot1Path = settings.value("firmware/slot1Path").toString();
@@ -28,7 +27,6 @@ UiSettings AppSettings::load(QSettings& settings) {
     v.verifyAfterFlash = settings.value("options/verifyAfterFlash", v.verifyAfterFlash).toBool();
     v.resetAfterFlash = settings.value("options/resetAfterFlash", v.resetAfterFlash).toBool();
     v.connectUnderReset = settings.value("options/connectUnderReset", v.connectUnderReset).toBool();
-    v.useNativeEngine = settings.value("options/useNativeEngine", v.useNativeEngine).toBool();
 
     v.geometry = settings.value("window/geometry").toByteArray();
     v.windowState = settings.value("window/state").toByteArray();
@@ -41,7 +39,6 @@ void AppSettings::save(QSettings& settings, const UiSettings& v) {
     settings.setValue("target/manufacturer", v.manufacturer);
     settings.setValue("target/chip", v.chip);
     settings.setValue("target/probe", v.probe);
-    settings.setValue("target/interface", v.interfaceName);
     settings.setValue("target/speedKhz", v.speedKhz);
 
     settings.setValue("firmware/slot1Path", v.slot1Path);
@@ -54,7 +51,6 @@ void AppSettings::save(QSettings& settings, const UiSettings& v) {
     settings.setValue("options/verifyAfterFlash", v.verifyAfterFlash);
     settings.setValue("options/resetAfterFlash", v.resetAfterFlash);
     settings.setValue("options/connectUnderReset", v.connectUnderReset);
-    settings.setValue("options/useNativeEngine", v.useNativeEngine);
 
     settings.setValue("window/geometry", v.geometry);
     settings.setValue("window/state", v.windowState);

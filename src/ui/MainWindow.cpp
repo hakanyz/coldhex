@@ -15,7 +15,6 @@
 #include <QGroupBox>
 #include <QRadioButton>
 #include <QCheckBox>
-#include "engine/ProbeRsLocator.h"
 #include "engine/JLinkLocator.h"
 #include "engine/RoutingEngine.h"
 #include "engine/JLinkCommands.h"
@@ -58,8 +57,8 @@
 namespace {
 
 // The engine for J-Link probes that keeps SEGGER's USB driver, or null when SEGGER's J-Link
-// software is not installed (J-Link probes then need the WinUSB driver and go through probe-rs).
-JLinkEngine* makeJLinkEngine(ProbeRsEngine* chipData, QObject* parent) {
+// software is not installed.
+JLinkEngine* makeJLinkEngine(IProgrammerEngine* chipData, QObject* parent) {
     const QString commander = JLinkLocator::findDefault();
     return commander.isEmpty() ? nullptr : new JLinkEngine(commander, chipData, parent);
 }
@@ -69,21 +68,14 @@ JLinkEngine* makeJLinkEngine(ProbeRsEngine* chipData, QObject* parent) {
 MainWindow::MainWindow(QWidget *parent)
     : QMainWindow(parent),
       ui(new Ui::MainWindow),
-      m_probeRsEngine(new ProbeRsEngine(this)),
-      m_jlinkEngine(makeJLinkEngine(m_probeRsEngine, this)),
-      m_nativeEngine(new NativeEngine({":/targets", ":/chips"}, this)),
-      m_engine(new RoutingEngine(m_probeRsEngine, m_jlinkEngine, this, m_nativeEngine)),
+      m_ownEngine(new NativeEngine({":/targets", ":/chips"}, this)),
+      m_jlinkEngine(makeJLinkEngine(m_ownEngine, this)),
+      m_engine(new RoutingEngine(m_ownEngine, m_jlinkEngine, this)),
       m_coordinator(new FlashCoordinator(m_engine, this)),
       m_memoryModel(new HexMemoryModel(this))
 {
     ui->setupUi(this);
     fillSpeedList();
-    if (m_jlinkEngine) m_jlinkEngine->setChipData(m_engine);
-    {
-        // Before anything asks for a list, so that it comes from the right engine at once.
-        QSettings settings;
-        m_engine->setNativeEnabled(NativeEngine::isAvailable() && AppSettings::load(settings).useNativeEngine);
-    }
 
     // The Firmware Slots box takes the spare height of the settings panel, so its bottom edge
     // lines up with the bottom of the memory viewer next to it.
@@ -105,7 +97,7 @@ MainWindow::MainWindow(QWidget *parent)
     connect(m_probeSelector, &ProbeSelector::probesListed, this, &MainWindow::onProbesListed);
     m_probeInspector = new ProbeInspector(this);
     connect(m_probeInspector, &ProbeInspector::finished, this, &MainWindow::onProbeInspected);
-    connect(m_nativeEngine, &NativeEngine::probeDescribed, this, &MainWindow::onProbeInspected);
+    connect(m_ownEngine, &NativeEngine::probeDescribed, this, &MainWindow::onProbeInspected);
     setAcceptDrops(true);
 
     setupUiCustomizations();
@@ -150,8 +142,6 @@ MainWindow::MainWindow(QWidget *parent)
     connect(ui->actionExit, &QAction::triggered, this, &QWidget::close);
     connect(ui->actionRefreshProbes, &QAction::triggered, this, [this]() { m_probeSelector->refresh(true); });
     connect(ui->actionAddChipFile, &QAction::triggered, m_chipSelector, &ChipSelector::addChipFile);
-    ui->actionNativeEngine->setVisible(NativeEngine::isAvailable());
-    connect(ui->actionNativeEngine, &QAction::toggled, this, &MainWindow::onNativeEngineToggled);
     connect(ui->actionSystemCheck, &QAction::triggered, this, &MainWindow::onSystemCheckTriggered);
     connect(ui->actionWiringGuide, &QAction::triggered, this, &MainWindow::onWiringGuideTriggered);
     connect(ui->actionCancel, &QAction::triggered, this, &MainWindow::onCancelTriggered);
@@ -216,16 +206,11 @@ MainWindow::~MainWindow() {
 }
 
 std::function<SystemCheck::Input()> MainWindow::setupCheck() const {
-    if (m_engine->nativeEnabled()) {
-        const QString commander = m_jlinkEngine ? m_jlinkEngine->commanderPath() : QString();
-        return [commander]() { return SystemCheck::gatherNative(commander); };
-    }
-    const QString probeRs = currentProbeRsPath();
-    return [probeRs]() { return SystemCheck::gather(probeRs); };
+    const QString commander = m_jlinkEngine ? m_jlinkEngine->commanderPath() : QString();
+    return [commander]() { return SystemCheck::gather(commander); };
 }
 
-// For probe-rs, the check starts other programs (probe-rs, PowerShell) and waits about a second.
-// It runs in its own thread so that the window is painted and usable meanwhile.
+// Asking the system for its USB devices can take a moment. The check runs in its own thread so that the window is painted and usable meanwhile.
 void MainWindow::startSetupCheck() {
     m_setupCheckThread = QThread::create([this, gather = setupCheck()]() {
         const SystemCheck::Input input = gather();
@@ -253,7 +238,6 @@ void MainWindow::closeEvent(QCloseEvent* event) {
 void MainWindow::restoreSettings() {
     QSettings settings;
     const UiSettings s = AppSettings::load(settings);
-    ui->actionNativeEngine->setChecked(s.useNativeEngine && NativeEngine::isAvailable());
     if (!s.hasSaved) return;
 
     auto selectIfPresent = [](QComboBox* combo, const QString& text) {
@@ -263,7 +247,6 @@ void MainWindow::restoreSettings() {
 
     m_chipSelector->restore(s.manufacturer, s.chip, s.customChipFiles);
     m_probeSelector->restore(s.probe);
-    selectIfPresent(ui->comboInterface, s.interfaceName);
     setSpeedKhz(s.speedKhz);
 
     ui->checkEraseBeforeFlash->setChecked(s.eraseBeforeFlash);
@@ -285,7 +268,6 @@ void MainWindow::saveSettings() {
     s.manufacturer = m_chipSelector->manufacturer();
     s.chip = m_chipSelector->chipText();
     s.probe = m_probeSelector->label();
-    s.interfaceName = ui->comboInterface->currentText();
     s.speedKhz = speedKhz();
     s.slot1Path = ui->editSlot1Path->text();
     s.slot2Path = ui->editSlot2Path->text();
@@ -296,7 +278,6 @@ void MainWindow::saveSettings() {
     s.verifyAfterFlash = ui->checkVerifyAfterFlash->isChecked();
     s.resetAfterFlash = ui->checkResetAfterFlash->isChecked();
     s.connectUnderReset = ui->checkConnectUnderReset->isChecked();
-    s.useNativeEngine = ui->actionNativeEngine->isChecked();
     s.geometry = saveGeometry();
     s.windowState = saveState();
 
@@ -363,13 +344,12 @@ bool MainWindow::prepareEngine() {
     target.speedKhz = speedKhz();
     target.probeId = m_probeSelector->selector();
     target.chipDescriptionPath = descriptionFile;
-    target.protocol = (ui->comboInterface->currentText() == "JTAG") ? DebugProtocol::Jtag : DebugProtocol::Swd;
     target.connectUnderReset = ui->checkConnectUnderReset->isChecked();
     m_engine->configureTarget(target);
     return true;
 }
 
-// Returns false (after telling the user) when the chip name is not known to probe-rs.
+// Returns false (after telling the user) when the chip name is not known.
 void MainWindow::appendLog(const QString& levelStr, const QString& message) {
     m_console->append(levelStr, message);
 }
@@ -416,7 +396,6 @@ void MainWindow::updateUiState() {
     ui->actionVerify->setEnabled(!busy);
     ui->actionResetTarget->setEnabled(!busy);
     ui->actionCancel->setEnabled(busy);
-    ui->actionNativeEngine->setEnabled(!busy);
     if (m_comboProfile) m_comboProfile->setEnabled(!busy);
 }
 
@@ -498,7 +477,6 @@ void MainWindow::setupProfileBar() {
     auto changed = [this]() { updateProfileMarker(); };
     connect(ui->comboManufacturer, &QComboBox::currentTextChanged, this, changed);
     connect(ui->comboModel, &QComboBox::currentTextChanged, this, changed);
-    connect(ui->comboInterface, &QComboBox::currentTextChanged, this, changed);
     connect(ui->comboSpeed, QOverload<int>::of(&QComboBox::currentIndexChanged), this, changed);
     for (QCheckBox* check : {ui->checkEraseBeforeFlash, ui->checkVerifyAfterFlash,
                              ui->checkResetAfterFlash, ui->checkConnectUnderReset}) {
@@ -538,7 +516,6 @@ Profile MainWindow::collectProfile() const {
     Profile p;
     p.manufacturer = m_chipSelector->manufacturer();
     p.chip = m_chipSelector->chipText();
-    p.interfaceName = ui->comboInterface->currentText();
     p.speedKhz = speedKhz();
     p.slot1Path = ui->editSlot1Path->text();
     p.slot2Path = ui->editSlot2Path->text();
@@ -561,8 +538,6 @@ Profile MainWindow::collectProfile() const {
 void MainWindow::applyProfile(const QString& name, const Profile& p) {
     m_applyingProfile = true;
     m_chipSelector->select(p.manufacturer, p.chip);
-    const int ifaceIdx = ui->comboInterface->findText(p.interfaceName);
-    if (ifaceIdx >= 0) ui->comboInterface->setCurrentIndex(ifaceIdx);
     setSpeedKhz(p.speedKhz);
 
     ui->checkEraseBeforeFlash->setChecked(p.eraseBeforeFlash);
@@ -937,7 +912,7 @@ void MainWindow::deleteProfile(const QString& name) {
     appendLog("INFO", QString("Profile '%1' deleted.").arg(name));
 }
 
-// Fills the probe box with what probe-rs found. Automatic refreshes only write to the log when
+// Fills the probe box. Automatic refreshes only write to the log when
 // the set of probes changed; a manual refresh always does.
 // Probes are plugged in while the program runs: look again whenever the window is activated.
 void MainWindow::onConnectTriggered() {
@@ -950,7 +925,7 @@ void MainWindow::onConnectTriggered() {
     m_manualConnect = true;
     m_isOperationRunning = true;
     updateUiState();
-    appendLog("INFO", QString("Connecting to %1 via %2 at %3 kHz...").arg(chip, ui->comboInterface->currentText()).arg(speed));
+    appendLog("INFO", QString("Connecting to %1 at %2 kHz...").arg(chip).arg(speed));
     m_engine->connectTarget(chip, speed, probe);
 }
 
@@ -1346,10 +1321,10 @@ void MainWindow::onEngineConnected(bool success, const QString& chipInfo) {
     if (success) {
         m_connectedProbe = m_probeSelector->selector();
         m_targetCheckTimer->start();
-        ui->statusBar->showMessage(QString("Target answered via %1 at %2 kHz (chip: %3, as selected)").arg(ui->comboInterface->currentText()).arg(speedKhz()).arg(chipInfo));
+        ui->statusBar->showMessage(QString("Target answered at %1 kHz (chip: %2, as selected)").arg(speedKhz()).arg(chipInfo));
         // The wires work and the target answered. The chip name is the user's selection: nothing here
         // checks that the chip behind the probe really is that one.
-        appendLog("INFO", QString("The target answered via %1 at %2 kHz. Chip: %3 (as selected, not verified).").arg(ui->comboInterface->currentText()).arg(speedKhz()).arg(chipInfo));
+        appendLog("INFO", QString("The target answered at %1 kHz. Chip: %2 (as selected, not verified).").arg(speedKhz()).arg(chipInfo));
     } else {
         ui->statusBar->showMessage("Connection Failed");
         appendLog("ERROR", "Connection failed.");
@@ -1377,18 +1352,16 @@ void MainWindow::onProbesListed(const QStringList& selectors) {
         for (const QString& selector : selectors) {
             if (m_inspectedProbes.contains(selector)) continue;
             m_inspectedProbes.insert(selector);
-            if (m_engine->nativeEnabled() && !JLinkCommands::isJLinkProbe(selector)) {
-                m_nativeEngine->describeProbe(selector);
-                continue;
+            if (JLinkCommands::isJLinkProbe(selector)) {
+                m_probeInspector->inspect(selector, m_jlinkEngine ? m_jlinkEngine->commanderPath() : QString());
+            } else {
+                m_ownEngine->describeProbe(selector);
             }
-            m_probeInspector->inspect(selector,
-                                      m_jlinkEngine ? m_jlinkEngine->commanderPath() : QString(),
-                                      m_probeRsEngine->helperPath());
         }
     }
 
     if (!m_engine->isConnected() || m_isOperationRunning || m_engine->isBusy()) return;
-    if (ProbeRsEngine::probeStillListed(m_connectedProbe, selectors)) return;
+    if (NativeEngine::probeStillListed(m_connectedProbe, selectors)) return;
 
     appendLog("WARNING", "The probe was unplugged. The connection is closed.");
     m_engine->disconnectTarget();
@@ -1400,18 +1373,6 @@ void MainWindow::onProbeInspected(const QString& selector, const ProbeDetails& d
     } else {
         appendLog("WARNING", QString("Probe %1: could not read its details: %2").arg(selector, error));
     }
-}
-
-void MainWindow::onNativeEngineToggled(bool enabled) {
-    const bool changed = m_engine->nativeEnabled() != enabled;
-    m_engine->setNativeEnabled(enabled);
-    if (changed) {
-        m_chipSelector->requestChips();
-        m_probeSelector->refresh(false);
-    }
-    appendLog("INFO", enabled ? "ColdHex's own engine is used for ST-Link and CMSIS-DAP probes, and probe-rs for the chips it cannot connect to yet."
-                              : "probe-rs is used for ST-Link and CMSIS-DAP probes.");
-    askCapabilities();
 }
 
 void MainWindow::onEngineDisconnected() {
@@ -1461,10 +1422,6 @@ void MainWindow::onStepChanged(const QString& stepDescription, int stepIndex, in
 void MainWindow::onAutoSpeedFallbackTriggered(uint32_t newSpeedKhz) {
     appendLog("WARN", QString("Auto-Speed fallback triggered -> %1 kHz. Retrying...").arg(newSpeedKhz));
     setSpeedKhz(static_cast<int>(newSpeedKhz));
-}
-
-QString MainWindow::currentProbeRsPath() const {
-    return ProbeRsLocator::find(QCoreApplication::applicationDirPath(), QDir::homePath());
 }
 
 void MainWindow::onSystemCheckTriggered() {
@@ -1591,7 +1548,7 @@ void MainWindow::dragEnterEvent(QDragEnterEvent* event) {
 
 // Dropped firmware files go to the slots: bootloader-like names to Slot 1, everything else to
 // Slot 2. Two files without such a name fill Slot 1 and Slot 2 in the order they were dropped.
-// Asks probe-rs for the probe list now and once more shortly after: right after a probe is
+// Asks for the probe list now and once more shortly after: right after a probe is
 // plugged in, the driver may not be ready yet.
 
 // A slim title bar for the console with two small buttons: minimize (keeps only the bar, click

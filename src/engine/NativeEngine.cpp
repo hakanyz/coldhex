@@ -50,7 +50,11 @@ native::ProbeDescription chooseProbe(const QString& selector) {
     for (const native::ProbeDescription& p : native::listAttachedProbes()) {
         if (!NativeEngine::selectorMatches(selector, p.vendorId, p.productId, QString::fromStdString(p.serial))) continue;
         if (!p.path.empty()) return p;
-        if (selector.isEmpty() || p.family == native::ProbeFamily::JLink) continue;
+        if (selector.isEmpty()) continue;
+        if (p.family == native::ProbeFamily::JLink) {
+            throw ProbeError(ProbeError::Kind::Unsupported,
+                             "A J-Link needs SEGGER's J-Link software. Install it from segger.com, then start ColdHex again.");
+        }
         throw ProbeError(ProbeError::Kind::Unsupported, "The driver of this probe is missing. Help > System Check says what to install.");
     }
     throw ProbeError(ProbeError::Kind::Usb, "The probe is not connected to the computer any more. Check the USB cable.");
@@ -220,7 +224,7 @@ bool NativeEngine::selectorMatches(const QString& selector, uint16_t vendorId, u
     if (selector.isEmpty()) return true;  // any probe will do
     const QStringList parts = selector.split(':');
     bool okVendor = false, okProduct = false;
-    // probe-rs may append the number of the USB interface to the product: "0001-0".
+    // Settings of older versions may have the number of the USB interface behind the product: "0001-0".
     const uint vendor = parts.value(0).toUInt(&okVendor, 16);
     const uint product = parts.value(1).section('-', 0, 0).toUInt(&okProduct, 16);
     if (!okVendor || !okProduct || vendor != vendorId || product != productId) return false;
@@ -252,7 +256,6 @@ void NativeEngine::log(const QString& text, EngineLogLevel level) {
 void NativeEngine::configureTarget(const TargetSettings& settings) {
     const bool targetChanged = settings.chipName != m_target.chipName || settings.probeId != m_target.probeId
                                || settings.chipDescriptionPath != m_target.chipDescriptionPath
-                               || settings.protocol != m_target.protocol
                                || settings.connectUnderReset != m_target.connectUnderReset;
     m_target = settings;
     if (targetChanged && m_connected && !m_busy) {
@@ -265,13 +268,10 @@ void NativeEngine::configureTarget(const TargetSettings& settings) {
 NativeEngine::Outcome NativeEngine::run(const TargetSettings& settings, const Work& work) {
     Outcome outcome;
     try {
-        if (settings.protocol != DebugProtocol::Swd) {
-            throw ProbeError(ProbeError::Kind::Unsupported, "ColdHex's own engine supports SWD only, not JTAG");
-        }
         QString chipError;
         std::optional<DatabaseChip> chip = m_chips.find(settings.chipName, settings.chipDescriptionPath, &chipError);
-        if (chip && chip->accessPort < 0 && chip->portAddress == 0) {
-            throw ProbeError(ProbeError::Kind::Unsupported, "ColdHex's own engine does not support the debug port of this chip yet.");
+        if (chip && !canServe(chip->name, chip->core, chip->accessPort, chip->portAddress)) {
+            throw ProbeError(ProbeError::Kind::Unsupported, "ColdHex cannot connect to this chip: it needs JTAG or special steps that are not supported.");
         }
         native::ChipAccess access;
         if (chip) access = native::ChipAccess::forChip(chip->name.toStdString(), chip->core.toStdString(), uint8_t(std::max(0, chip->accessPort)),
@@ -386,7 +386,7 @@ bool NativeEngine::canServe(const QString& chipName, const QString& core, int ac
     if (accessPort < 0 && portAddress == 0) return false;  // the data does not say where the core is
     if (core != "armv6m" && core != "armv7m" && core != "armv7em" && core != "armv8m") return false;
     // These need steps of their own to connect or to restart, such as switching on clocks, waking a
-    // mailbox or working around a boot program. probe-rs knows them (its "vendor" folder).
+    // mailbox or working around a boot program, or can only be reached with JTAG (CC13, CC26).
     static const char* const special[] = {
         "STM32N6", "GD32H7", "N32H7", "XMC1", "PIC32CM", "OL23", "S32K3", "MKL82",
         "CC13", "CC23", "CC26", "CC27", "MAX32690", "BS21", "ASR6601"};
@@ -394,17 +394,9 @@ bool NativeEngine::canServe(const QString& chipName, const QString& core, int ac
                         [&](const char* prefix) { return chipName.startsWith(QLatin1String(prefix), Qt::CaseInsensitive); });
 }
 
-bool NativeEngine::handlesTarget(const TargetSettings& settings) {
-    if (settings.protocol != DebugProtocol::Swd) return false;
-    const QString name = settings.chipName.trimmed();
-    if (name.isEmpty() || name.startsWith("Cortex-M", Qt::CaseInsensitive)) return true;
-    const QString question = name + "\n" + settings.chipDescriptionPath;
-    if (question != m_askedChip) {
-        const std::optional<DatabaseChip> chip = m_memoryMaps.find(name, settings.chipDescriptionPath);
-        m_servesAskedChip = chip && canServe(chip->name, chip->core, chip->accessPort, chip->portAddress);
-        m_askedChip = question;
-    }
-    return m_servesAskedChip;
+bool NativeEngine::probeStillListed(const QString& connectedSelector, const QStringList& listedSelectors) {
+    if (connectedSelector.isEmpty()) return !listedSelectors.isEmpty();
+    return listedSelectors.contains(connectedSelector);
 }
 
 ChipMemoryMap NativeEngine::queryMemoryMap(const QString& chipName, const QString& chipDescriptionPath) {
@@ -594,14 +586,10 @@ void NativeEngine::resetTarget(bool halt) {
     });
 }
 
-bool NativeEngine::handlesProtectionOf(const QString& chipName) const {
-    return native::ReadProtection::forChip(chipName.trimmed().toStdString()).has_value();
-}
-
 void NativeEngine::requestCapabilities(const QString& chipName) {
-    const bool known = handlesProtectionOf(chipName);
     const auto method = native::ReadProtection::forChip(chipName.trimmed().toStdString());
-    const bool canLock = method && method->canLock();
+    const bool known = method.has_value();
+    const bool canLock = known && method->canLock();
     QTimer::singleShot(0, this, [this, chipName, known, canLock]() { emit capabilitiesReady(chipName, canLock, known); });
 }
 
