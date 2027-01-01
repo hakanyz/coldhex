@@ -38,6 +38,8 @@ public:
     void cancelCurrentOperation() override;
 
     QString commanderPath() const { return m_commander; }
+    // Where memory maps come from from now on.
+    void setChipData(IProgrammerEngine* chipData) { m_chipData = chipData; }
 
     // The chip and probe lists come from probe-rs.
     void requestChipList() override {}

@@ -31,6 +31,12 @@ exception is `serialport` (MPL-2.0, https://github.com/serialport/serialport-rs)
 unmodified; its source is available at that address. The licence text and copyright notice of
 each crate are in its source package on https://crates.io.
 
+## Chip descriptions of probe-rs (MIT or Apache-2.0)
+
+The files in `resources/targets`, which are built into the program, come from probe-rs
+(Copyright (c) 2019 probe-rs) and are covered by the same two licences. They contain flash
+algorithms from the CMSIS-Packs of the chip makers.
+
 ## Chip descriptions for Geehy APM32 devices
 
 The files in `resources/chips` were generated with probe-rs `target-gen` from Geehy's

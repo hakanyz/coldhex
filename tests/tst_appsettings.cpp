@@ -11,6 +11,7 @@ private slots:
         QTemporaryDir dir;
         QSettings s(dir.filePath("empty.ini"), QSettings::IniFormat);
         QVERIFY(!AppSettings::load(s).hasSaved);
+        QVERIFY(AppSettings::load(s).useNativeEngine);  // also for those who update from a version without it
     }
 
     void roundTripsAllValues() {
@@ -32,6 +33,7 @@ private slots:
         in.verifyAfterFlash = false;
         in.resetAfterFlash = false;
         in.connectUnderReset = true;
+        in.useNativeEngine = false;  // not the default
         in.geometry = QByteArray("\x01\x02\x03", 3);
         in.windowState = QByteArray("\x0A\x0B", 2);
 
@@ -57,6 +59,7 @@ private slots:
         QCOMPARE(out.verifyAfterFlash, false);
         QCOMPARE(out.resetAfterFlash, false);
         QCOMPARE(out.connectUnderReset, true);
+        QCOMPARE(out.useNativeEngine, false);
         QCOMPARE(out.geometry, in.geometry);
         QCOMPARE(out.windowState, in.windowState);
     }

@@ -67,6 +67,8 @@ public:
     // Checks quietly in the background whether the connected target still answers. If it does
     // not, the connection is closed and disconnected() is emitted.
     virtual void checkTargetConnection() {}
+    // Waits until a background check that may be running has let go of the probe.
+    virtual void waitUntilProbeIsFree() {}
 
     virtual void eraseTarget(bool fullErase = true) = 0;
     // Removes the read-out protection (level 1). The chip erases its whole flash while it does so.
@@ -74,6 +76,12 @@ public:
     virtual void unlockTarget() = 0;
     // Sets the read-out protection to level 1 (never level 2). Reading the flash fails afterwards.
     virtual void lockTarget() = 0;
+    // False when this engine cannot work with this chip or this way of connecting to it, but another
+    // engine might.
+    virtual bool handlesTarget(const TargetSettings&) { return true; }
+    // False when lockTarget() and unlockTarget() of this engine cannot serve this chip, but another
+    // engine might.
+    virtual bool handlesProtectionOf(const QString&) const { return true; }
     // Asks what Lock and Unlock can do for a chip (no probe needed). The answer arrives through
     // capabilitiesReady(); engines that cannot tell never answer, and the window keeps the buttons on.
     virtual void requestCapabilities(const QString& chipName) = 0;

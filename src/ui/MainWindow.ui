@@ -222,6 +222,8 @@
     <addaction name="actionRefreshProbes"/>
     <addaction name="actionAddChipFile"/>
     <addaction name="actionClearChipFiles"/>
+    <addaction name="separator"/>
+    <addaction name="actionNativeEngine"/>
    </widget>
    <widget class="QMenu" name="menuView">
     <property name="title">
@@ -743,12 +745,23 @@
     <string>Add Chip Description File...</string>
    </property>
    <property name="toolTip">
-    <string>Add a probe-rs chip description (YAML) for chips probe-rs does not know, e.g. APM32</string>
+    <string>Add a chip description (YAML) for a chip that is not in the list</string>
    </property>
   </action>
   <action name="actionClearChipFiles">
    <property name="text">
     <string>Remove Custom Chip Files</string>
+   </property>
+  </action>
+  <action name="actionNativeEngine">
+   <property name="checkable">
+    <bool>true</bool>
+   </property>
+   <property name="text">
+    <string>Use ColdHex's Own Engine</string>
+   </property>
+   <property name="toolTip">
+    <string>Talk to ST-Link and CMSIS-DAP probes directly instead of through probe-rs. JTAG and some chips still use probe-rs.</string>
    </property>
   </action>
   <action name="actionRefreshProbes">
@@ -769,7 +782,7 @@
     <string>System Check...</string>
    </property>
    <property name="toolTip">
-    <string>Check probe-rs, connected probes and drivers</string>
+    <string>Check the connected probes and their drivers</string>
    </property>
   </action>
   <action name="actionAbout">

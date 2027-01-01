@@ -142,7 +142,11 @@ private slots:
         QVERIFY(r.valid && !r.assetUrl.isEmpty() && !r.checksumUrl.isEmpty());
         QVERIFY(UpdateInfo::canInstall(r, Platform::Windows, true));
         QVERIFY(!UpdateInfo::canInstall(r, Platform::Windows, false));   // zip copy or a build of a developer
-        QVERIFY(!UpdateInfo::canInstall(r, Platform::Linux, true));
+        QVERIFY(!UpdateInfo::canInstall(r, Platform::Linux, true));  // this is the package for Windows
+        const ReleaseInfo deb = UpdateInfo::parseRelease(release(), Platform::Linux);
+        QVERIFY(UpdateInfo::canInstall(deb, Platform::Linux, true));
+        QVERIFY(!UpdateInfo::canInstall(deb, Platform::Linux, false));
+        QVERIFY(!UpdateInfo::canInstall(deb, Platform::Other, true));
         QVERIFY(!UpdateInfo::canInstall(ReleaseInfo(), Platform::Windows, true));
 
         ReleaseInfo noSums = r;
@@ -171,6 +175,7 @@ private slots:
     }
 
     void startsTheInstallerSilentlyAndReopensColdHex() {
+        QCOMPARE(UpdateInfo::packageInstallArguments("/home/me/a b.deb"), (QStringList{"apt-get", "install", "-y", "/home/me/a b.deb"}));
         const QStringList args = UpdateInfo::installerArguments();
         QVERIFY(args.contains("/SILENT"));
         QVERIFY(args.contains("/NORESTART"));

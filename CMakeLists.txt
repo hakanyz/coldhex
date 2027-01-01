@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.16)
 
-project(coldhex VERSION 1.0.6 LANGUAGES CXX)
+project(coldhex VERSION 1.1.0 LANGUAGES CXX)
 
 # Shown in the program and in the package names: empty for a stable release, "-beta1" for a pre-release.
 # The release tag must be v<version><suffix>, for example v1.0.0.
@@ -21,6 +21,41 @@ set(CMAKE_AUTORCC ON)
 set(CMAKE_AUTOUIC ON)
 
 find_package(Qt6 REQUIRED COMPONENTS Widgets Network)
+
+# ColdHex's own probe drivers (ST-Link, CMSIS-DAP): plain C++, without Qt. NativeEngine uses them;
+# they are to replace probe-rs step by step.
+add_library(coldhex_native STATIC
+    src/native/DebugProbe.h
+    src/native/UsbPipe.h
+    src/native/UsbPipe.cpp
+    src/native/LinuxProbes.h
+    src/native/LinuxProbes.cpp
+    src/native/StLinkProbe.h
+    src/native/StLinkProbe.cpp
+    src/native/CmsisDapProbe.h
+    src/native/CmsisDapProbe.cpp
+    src/native/ArmTarget.h
+    src/native/ArmTarget.cpp
+    src/native/FlashAlgorithm.h
+    src/native/FlashAlgorithm.cpp
+    src/native/FlashProgrammer.h
+    src/native/FlashProgrammer.cpp
+    src/native/ReadProtection.h
+    src/native/ReadProtection.cpp
+    src/native/ZipArchive.h
+    src/native/ZipArchive.cpp
+)
+set_target_properties(coldhex_native PROPERTIES AUTOMOC OFF AUTORCC OFF AUTOUIC OFF)
+target_compile_options(coldhex_native PRIVATE -Wall -Wextra)
+if(WIN32)
+    target_sources(coldhex_native PRIVATE src/native/UsbPipeWindows.cpp)
+    target_compile_definitions(coldhex_native PRIVATE UNICODE _UNICODE NOMINMAX)
+    target_link_libraries(coldhex_native PUBLIC winusb hid setupapi cfgmgr32 ole32)
+elseif(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    target_sources(coldhex_native PRIVATE src/native/UsbPipeLinux.cpp)
+else()
+    target_sources(coldhex_native PRIVATE src/native/UsbPipeStub.cpp)
+endif()
 
 set(SOURCES
     src/app/main.cpp
@@ -71,6 +106,12 @@ set(SOURCES
     src/engine/JLinkEngine.cpp
     src/engine/RoutingEngine.h
     src/engine/RoutingEngine.cpp
+    src/engine/NativeEngine.h
+    src/engine/NativeEngine.cpp
+    src/core/ChipDatabase.h
+    src/core/ChipDatabase.cpp
+    src/core/YamlNode.h
+    src/core/YamlNode.cpp
     src/engine/ProbeRsLocator.cpp
     src/engine/UsbScanner.h
     src/engine/UsbScanner.cpp
@@ -126,11 +167,20 @@ if(CHIP_YAMLS)
     )
 endif()
 
+# Chip data for ColdHex's own engine (see resources/targets/README.md).
+file(GLOB TARGET_YAMLS CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/resources/targets/*.yaml)
+qt_add_resources(coldhex "native_targets"
+    PREFIX "/targets"
+    BASE "${CMAKE_CURRENT_SOURCE_DIR}/resources/targets"
+    FILES ${TARGET_YAMLS}
+)
+
 target_include_directories(coldhex PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/src
 )
 
 target_link_libraries(coldhex PRIVATE
+    coldhex_native
     Qt6::Widgets
     Qt6::Network
 )
@@ -247,6 +297,83 @@ option(COLDHEX_BUILD_TESTS "Build unit tests" ON)
 if(COLDHEX_BUILD_TESTS)
     enable_testing()
     find_package(Qt6 REQUIRED COMPONENTS Test)
+
+    add_executable(tst_nativeprobe tests/tst_nativeprobe.cpp)
+    target_include_directories(tst_nativeprobe PRIVATE src)
+    target_link_libraries(tst_nativeprobe PRIVATE coldhex_native Qt6::Core Qt6::Test)
+    add_test(NAME tst_nativeprobe COMMAND tst_nativeprobe)
+
+    add_executable(tst_nativeflash tests/tst_nativeflash.cpp)
+    target_include_directories(tst_nativeflash PRIVATE src)
+    target_link_libraries(tst_nativeflash PRIVATE coldhex_native Qt6::Core Qt6::Test)
+    add_test(NAME tst_nativeflash COMMAND tst_nativeflash)
+
+    add_executable(tst_chippack
+        tests/tst_chippack.cpp
+        src/core/ChipPack.h
+        src/core/ChipPack.cpp
+    )
+    target_include_directories(tst_chippack PRIVATE src)
+    target_link_libraries(tst_chippack PRIVATE coldhex_native Qt6::Core Qt6::Test)
+    add_test(NAME tst_chippack COMMAND tst_chippack)
+
+    add_executable(tst_readprotection tests/tst_readprotection.cpp)
+    target_include_directories(tst_readprotection PRIVATE src)
+    target_link_libraries(tst_readprotection PRIVATE coldhex_native Qt6::Core Qt6::Test)
+    add_test(NAME tst_readprotection COMMAND tst_readprotection)
+
+    add_executable(tst_chipdatabase
+        tests/tst_chipdatabase.cpp
+        src/core/ChipDatabase.h
+        src/core/ChipDatabase.cpp
+        src/core/YamlNode.h
+        src/core/YamlNode.cpp
+    )
+    target_include_directories(tst_chipdatabase PRIVATE src)
+    target_compile_definitions(tst_chipdatabase PRIVATE COLDHEX_RESOURCES="${CMAKE_CURRENT_SOURCE_DIR}/resources")
+    target_link_libraries(tst_chipdatabase PRIVATE coldhex_native Qt6::Core Qt6::Test)
+    add_test(NAME tst_chipdatabase COMMAND tst_chipdatabase)
+
+    add_executable(tst_nativeengine
+        tests/tst_nativeengine.cpp
+        src/engine/IProgrammerEngine.h
+        src/engine/NativeEngine.h
+        src/engine/NativeEngine.cpp
+        src/engine/ConnectionAdvice.h
+        src/engine/ConnectionAdvice.cpp
+        src/core/ChipDatabase.h
+        src/core/ChipDatabase.cpp
+        src/core/YamlNode.h
+        src/core/YamlNode.cpp
+        src/core/HexParser.h
+        src/core/HexParser.cpp
+    )
+    target_include_directories(tst_nativeengine PRIVATE src)
+    target_compile_definitions(tst_nativeengine PRIVATE COLDHEX_RESOURCES="${CMAKE_CURRENT_SOURCE_DIR}/resources")
+    target_link_libraries(tst_nativeengine PRIVATE coldhex_native Qt6::Core Qt6::Test)
+    add_test(NAME tst_nativeengine COMMAND tst_nativeengine)
+
+    # These need a probe and a board, so they are only built on request and are not run by ctest.
+    foreach(name hardware_nativeprobe hardware_nativeflash)
+        add_executable(${name} EXCLUDE_FROM_ALL tests/${name}.cpp)
+        target_include_directories(${name} PRIVATE src)
+        target_link_libraries(${name} PRIVATE coldhex_native)
+    endforeach()
+    add_executable(hardware_nativeengine EXCLUDE_FROM_ALL
+        tests/hardware_nativeengine.cpp
+        src/engine/IProgrammerEngine.h
+        src/engine/NativeEngine.h
+        src/engine/NativeEngine.cpp
+        src/engine/ConnectionAdvice.cpp
+        src/core/ChipDatabase.cpp
+        src/core/YamlNode.cpp
+        src/core/HexParser.cpp
+    )
+    target_include_directories(hardware_nativeengine PRIVATE src)
+    target_compile_definitions(hardware_nativeengine PRIVATE COLDHEX_RESOURCES="${CMAKE_CURRENT_SOURCE_DIR}/resources")
+    target_link_libraries(hardware_nativeengine PRIVATE coldhex_native Qt6::Core)
+    target_sources(hardware_nativeflash PRIVATE src/core/ChipPack.cpp)
+    target_link_libraries(hardware_nativeflash PRIVATE Qt6::Core)
 
     add_executable(tst_flashcoordinator
         tests/tst_flashcoordinator.cpp
@@ -392,7 +519,7 @@ if(COLDHEX_BUILD_TESTS)
         src/engine/IProgrammerEngine.h
     )
     target_include_directories(tst_systemcheck PRIVATE src)
-    target_link_libraries(tst_systemcheck PRIVATE Qt6::Core Qt6::Test)
+    target_link_libraries(tst_systemcheck PRIVATE coldhex_native Qt6::Core Qt6::Test)
     add_test(NAME tst_systemcheck COMMAND tst_systemcheck)
 
     add_executable(tst_usbscanner

@@ -55,6 +55,102 @@ private slots:
         QVERIFY(probeRs.commands.isEmpty());
     }
 
+    void theNativeEngineIsUsedOnlyWhenSwitchedOn() {
+        MockEngine probeRs, jlink, native;
+        RoutingEngine router(&probeRs, &jlink, nullptr, &native);
+        router.configureTarget(settingsFor("0483:3748"));
+        router.eraseTarget();
+        QCOMPARE(probeRs.commands, (QStringList{"erase"}));
+
+        router.setNativeEnabled(true);  // not while an operation runs
+        QVERIFY(!router.usesNative());
+        probeRs.finish(true);
+        router.setNativeEnabled(true);
+        QVERIFY(router.usesNative());
+        QCOMPARE(native.configured.size(), 1);  // it knows the chip without a new configureTarget()
+        router.eraseTarget();
+        QCOMPARE(native.commands, (QStringList{"erase"}));
+        native.finish(true);
+
+        router.lockTarget();
+        QCOMPARE(native.commands, (QStringList{"erase", "lock"}));
+        native.finish(true);
+
+        // A chip the engine cannot unlock goes to probe-rs.
+        native.handlesProtection = false;
+        probeRs.commands.clear();
+        router.unlockTarget();
+        QCOMPARE(native.commands, (QStringList{"erase", "lock"}));
+        QCOMPARE(probeRs.commands, (QStringList{"unlock"}));
+        QVERIFY(router.isBusy());
+        probeRs.finish(true);
+        QVERIFY(!router.isBusy());
+        router.configureTarget(settingsFor("1366:0101"));
+        QVERIFY(!router.usesNative());
+        QVERIFY(router.usesJLink());
+
+        router.configureTarget(settingsFor("0483:3748"));
+        router.setNativeEnabled(false);
+        QVERIFY(!router.usesNative());
+    }
+
+    void whatTheNativeEngineCannotDoGoesToProbeRs() {
+        MockEngine probeRs, jlink, native;
+        RoutingEngine router(&probeRs, &jlink, nullptr, &native);
+        router.setNativeEnabled(true);
+        TargetSettings target = settingsFor("0483:3748");
+        router.configureTarget(target);
+        QVERIFY(router.usesNative());
+
+        target.protocol = DebugProtocol::Jtag;
+        router.configureTarget(target);
+        QVERIFY(!router.usesNative());
+        router.eraseTarget();
+        QCOMPARE(probeRs.commands, (QStringList{"erase"}));
+        probeRs.finish(true);
+
+        target.protocol = DebugProtocol::Swd;
+        native.handlesAnyTarget = false;  // a chip that needs special steps
+        router.configureTarget(target);
+        QVERIFY(!router.usesNative());
+        native.handlesAnyTarget = true;
+        router.connectTarget("STM32F407VG", 4000, "0483:3748");  // a new chip without configureTarget()
+        QVERIFY(router.usesNative());
+        QCOMPARE(native.commands, (QStringList{"connect@4000"}));
+    }
+
+    void listsComeFromTheEngineInUse() {
+        MockEngine probeRs, native;
+        probeRs.chips = {{"Old", "A", {}}, {"Old", "b", {}}};
+        native.chips = {{"New", "B", {}}};
+        probeRs.memory.regions = {{0, 1, true}};
+        native.memory.regions = {{0, 2, true}};
+        RoutingEngine router(&probeRs, nullptr, nullptr, &native);
+        QSignalSpy lists(&router, &IProgrammerEngine::chipListReady);
+        const auto lastNames = [&]() {
+            QStringList names;
+            for (const ChipEntry& chip : lists.last()[1].value<QList<ChipEntry>>()) names << chip.name;
+            return names.join(' ');
+        };
+
+        router.requestChipList();
+        QCOMPARE(lastNames(), QString("A b"));
+        // The own chip data is used even when the engine is off: it knows the flash better.
+        QCOMPARE(router.queryMemoryMap("X", {}).regions.first().size, uint64_t(2));
+
+        router.setNativeEnabled(true);
+        router.requestChipList();
+        QCOMPARE(int(lists.size()), 2);
+        QCOMPARE(lastNames(), QString("B A"));  // what either of them can do, each chip once
+        QCOMPARE(router.queryMemoryMap("X", {}).regions.first().size, uint64_t(2));
+        native.memory.regions.clear();  // a chip only probe-rs knows
+        QCOMPARE(router.queryMemoryMap("X", {}).regions.first().size, uint64_t(1));
+
+        const int count = int(lists.size());
+        probeRs.requestChipList();  // an answer that arrives too late
+        QCOMPARE(int(lists.size()), count);
+    }
+
     void everyKindOfCommandIsPassedOn() {
         MockEngine probeRs, jlink;
         RoutingEngine router(&probeRs, &jlink);

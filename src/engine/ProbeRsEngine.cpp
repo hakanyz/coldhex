@@ -684,6 +684,7 @@ ChipMemoryMap ProbeRsEngine::parseChipInfo(const QString& output) {
         r.size = end > r.start ? end - r.start : 0;
         if (r.size > 0) map.regions.append(r);
     }
+    map.joinFlashBanks();
     return map;
 }
 
