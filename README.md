@@ -41,10 +41,10 @@ Artery AT32, NXP, Nordic, TI and more – in one window.
 The logic is covered by automated tests. On real boards, ColdHex was tried with ST-Link, J-Link and
 CMSIS-DAP probes:
 
-| | STM32F407 | APM32F407 |
-|---|---|---|
-| Connect, read, erase, program, verify | yes | yes |
-| Lock and Unlock (level 1) | yes | yes, with an ST-Link |
+| | STM32F407 | APM32F407 | GD32F470 |
+|---|---|---|---|
+| Connect, read, erase, program, verify | yes | yes | yes, with an ST-Link |
+| Lock and Unlock (level 1) | yes | yes, with an ST-Link | yes, with an ST-Link |
 
 Other chip families use the data of the chip makers but have not been tried by the project yet. Reports, good or bad, are welcome in the
 [issue tracker](https://github.com/hakanyz/coldhex/issues).
@@ -63,8 +63,8 @@ Download the file for your system from the [latest release](https://github.com/h
 The installer is not code-signed, so Windows SmartScreen may show a warning (*More info > Run anyway*).
 `SHA256SUMS.txt` in each release lets you check the files.
 
-ColdHex looks for a newer release at every start. A copy made by the Windows installer can update itself;
-the others show a link to the release.
+ColdHex looks for a newer release at every start. A copy made by the Windows installer or the `.deb` package can
+update itself (Linux asks for your password); the others show a link to the release.
 
 ### Probe drivers
 
@@ -108,13 +108,14 @@ ColdHex talks to a probe through one of three engines and picks the right one by
 
 | Engine | Used for |
 |---|---|
-| [probe-rs](https://probe.rs) | ST-Link and CMSIS-DAP; included in the packages |
+| ColdHex's own engine | ST-Link and CMSIS-DAP, for chips with a Cortex-M0, M0+, M3, M4 or M7 |
+| [probe-rs](https://probe.rs) | JTAG, and chips that need special steps to connect, such as STM32H7, STM32H5, nRF and RP2040; included in the packages |
 | SEGGER J-Link Commander | J-Link, when SEGGER's software is installed |
-| ColdHex's own engine (beta) | ST-Link and CMSIS-DAP v2, when switched on under **Tools > Use ColdHex's Own Engine** |
 
 The own engine is written in plain C++ and is meant to replace probe-rs step by step. It runs the flash
-algorithms of the chip makers and needs no other program. For now it supports Windows and SWD only, and it
-has been tried on the STM32F407 only. Unlock for nRF, SAM and EFM32 chips still uses probe-rs.
+algorithms of the chip makers and needs no other program. On real hardware it has been tried with Cortex-M4 chips:
+STM32F407, APM32F407 and GD32F470. If something does not work with your chip, switch it off under
+**Tools > Use ColdHex's Own Engine**; ColdHex then uses probe-rs for everything, and a report in the issue tracker helps.
 
 ### Adding a chip
 
