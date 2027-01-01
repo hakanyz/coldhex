@@ -1,23 +1,22 @@
-## What is new in 1.1.0
+## What is new in 1.1.1
 
-**ColdHex has its own engine.** On Windows and Linux it now talks to ST-Link and CMSIS-DAP probes directly. It was tested on
-STM32F407, APM32F407 (Geehy) and GD32F470 boards. Chips and connections it does not support yet, such as STM32H7, nRF,
-RP2040 and JTAG, still use probe-rs; ColdHex picks the right one by itself.
-
-### Fixed
-- **Connect under reset** failed on many chips. It now works with the own engine.
-- **Erase and Read used the wrong memory** on chips whose data also lists external flash, for example STM32H7 and STM32F7.
-  Erase could report success although nothing had been erased.
-- Linux: the USB rules now cover all CMSIS-DAP probes that carry this name, not only one DAPLink model.
+**ColdHex stands on its own feet.** The probe-rs program and the helper written in Rust are gone. ColdHex now does everything
+itself, in C++: smaller packages, no other program in the background, and the same behaviour on Windows and Linux.
 
 ### New
-- Older CMSIS-DAP probes (v1) work with the own engine too.
-- Lock, Unlock and the protection status in the own engine.
-- Linux: a ColdHex installed from the `.deb` package now updates itself, as on Windows. The step to 1.1.0 itself still has to
-  be made by hand: download the `.deb` and run `sudo apt install ./coldhex_1.1.0_amd64.deb`.
+- ColdHex connects by itself to many more families: STM32H7, H5, U5, U3, L5, WBA, C5 and G5, Nordic nRF51 to nRF91, Silicon Labs
+  EFM32 and EFR32, Microchip SAM D/E, Infineon XMC4, TLE98 and PSOC, TI MSPM0, NXP LPC55S, MCX and i.MX RT, RP2040 and RP2350.
+- Unlock for nRF52, nRF53, nRF54L, nRF91 and SAM D/E without another program.
+- A clear message when a probe was unplugged.
+
+### Removed
+- **JTAG.** ColdHex uses SWD only. TI CC13xx and CC26xx, which have only JTAG, are no longer in the list.
+- STM32N6, NXP S32K3, TI CC23xx and CC27xx.
+- J-Link probes without SEGGER's J-Link software.
+- Unlock for EFM32 and EFR32.
 
 ### Good to know
-- The own engine has been tried on real Cortex-M4 chips only. If it does not work with your chip, switch it off under
-  **Tools > Use ColdHex's Own Engine** and please open an issue.
-- Not tried with this version: J-Link probes and Artery AT32 chips.
-- The own engine and the self-update have not been tried on a real Linux computer with a board yet. Reports are welcome.
+- On real boards this version was tried with STM32F407 and Puya PY32E407. The new families follow the documentation of the chip
+  makers and have only been tested with simulated chips. Reports, good or bad, are welcome in the issue tracker.
+- RP2040, RP2350, PSOC Control C3 and PSOC Edge need a CMSIS-DAP probe; an ST-Link cannot reach them.
+- J-Link probes have not been tried with this version.
