@@ -1,14 +1,10 @@
-// Systems without a USB layer yet (Linux). ColdHex uses probe-rs there.
+// Systems without a USB layer of our own (neither Windows nor Linux).
 #include "UsbPipe.h"
 #include "DebugProbe.h"
 
 namespace native {
 
 std::vector<ProbeDescription> listAttachedProbes() {
-    return {};
-}
-
-std::vector<ProbeDescription> listUsbProbes() {
     return {};
 }
 

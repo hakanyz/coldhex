@@ -47,7 +47,9 @@ private slots:
         QVERIFY(lists.wait(10000));
         QVERIFY(lists[0][0].toBool());
         const auto chips = lists[0][1].value<QList<ChipEntry>>();
-        QVERIFY(chips.size() > 4500);
+        QVERIFY(chips.size() > 2800);
+        // These are left to probe-rs.
+        QVERIFY(std::none_of(chips.begin(), chips.end(), [](const ChipEntry& c) { return c.name.startsWith("STM32H7"); }));
         QVERIFY(std::any_of(chips.begin(), chips.end(), [](const ChipEntry& c) { return c.name == "GD32F470ZG" && c.family == "GD32F4xx Series"; }));
         QVERIFY(std::any_of(chips.begin(), chips.end(), [](const ChipEntry& c) { return c.name == "Cortex-M4"; }));
 
@@ -57,20 +59,39 @@ private slots:
         QVERIFY(!engine.queryMemoryMap("NOTACHIP", {}).isValid());
     }
 
+    void knowsWhatItCannotDo() {
+        NativeEngine engine(folders() + QStringList{COLDHEX_RESOURCES "/chips"});
+        const auto handles = [&](const char* chip, DebugProtocol protocol = DebugProtocol::Swd) {
+            TargetSettings t;
+            t.chipName = chip;
+            t.protocol = protocol;
+            return engine.handlesTarget(t);
+        };
+        for (const char* chip : {"STM32F407VG", "stm32f407vgtx", "APM32F407VG", "GD32F470II", "STM32F103C8", "STM32G071RB", "Cortex-M4", ""}) {
+            QVERIFY2(handles(chip), chip);
+        }
+        QVERIFY(!handles("STM32F407VG", DebugProtocol::Jtag));
+        // Special steps, another access port, TrustZone, not in the data at all.
+        for (const char* chip : {"STM32H743ZI", "nRF52840_xxAA", "RP2040", "STM32H503CB", "STM32L552ZE", "NOTACHIP"}) {
+            QVERIFY2(!handles(chip), chip);
+        }
+    }
+
     void showsProbesTheWayTheWindowNeedsThem() {
         using native::ProbeDescription;
         using native::ProbeFamily;
         ProbeDescription link{ProbeFamily::StLink, 0x0483, 0x374B, "066BFF", "STM32 STLink", "path", "WINUSB", false};
         ProbeDescription noDriver{ProbeFamily::StLink, 0x0483, 0x3748, "", "STM32 STLink", "", "", false};
         ProbeDescription dap{ProbeFamily::CmsisDap, 0x1209, 0x0001, "0030", "ColdHex Link", "path", "WINUSB", false};
-        ProbeDescription hid{ProbeFamily::CmsisDap, 0x0D28, 0x0204, "1", "DAPLink CMSIS-DAP", "", "HIDUSB", true};
+        ProbeDescription hid{ProbeFamily::CmsisDap, 0x0D28, 0x0204, "1", "DAPLink CMSIS-DAP", "path", "HIDUSB", true};
         ProbeDescription jlink{ProbeFamily::JLink, 0x1366, 0x0101, "000069662500", "J-Link", "", "JLINKARM", false};
         const QList<ProbeInfo> list = NativeEngine::probesForList({link, noDriver, dap, hid, jlink});
-        QCOMPARE(list.size(), 3);
+        QCOMPARE(list.size(), 4);
         QCOMPARE(list[0].displayName, QString("STLink V2-1"));  // the name probe-rs gives it
         QCOMPARE(list[0].selector(), QString("0483:374B:066BFF"));
         QCOMPARE(list[1].selector(), QString("1209:0001:0030"));
-        QCOMPARE(list[2].selector(), QString("1366:0101:000069662500"));
+        QCOMPARE(list[2].selector(), QString("0D28:0204:1"));
+        QCOMPARE(list[3].selector(), QString("1366:0101:000069662500"));
         QVERIFY(NativeEngine::selectorMatches(list[1].selector(), 0x1209, 0x0001, "0030"));
     }
 

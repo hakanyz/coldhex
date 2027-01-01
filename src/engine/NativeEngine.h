@@ -11,12 +11,12 @@
 #include <functional>
 #include <memory>
 
-// ColdHex's own engine: talks to ST-Link and CMSIS-DAP v2 probes directly, without another program.
+// ColdHex's own engine: talks to ST-Link and CMSIS-DAP probes directly, without another program.
 //
 // Every operation opens the probe, does its work and lets go of the probe again, so that Keil or
 // ST-LINK Utility can use it in between. The work runs in a thread of its own.
 //
-// Not here yet: JTAG, CMSIS-DAP v1 probes, any system but Windows, and Unlock for chips that need
+// Not here yet: JTAG, any system but Windows and Linux, and Unlock for chips that need
 // a mass erase through the debug port (nRF, SAM, EFM32); RoutingEngine sends that to probe-rs.
 class NativeEngine : public IProgrammerEngine {
     Q_OBJECT
@@ -42,6 +42,10 @@ public:
     void lockTarget() override;
     void requestCapabilities(const QString& chipName) override;
     bool handlesProtectionOf(const QString& chipName) const override;
+    bool handlesTarget(const TargetSettings& settings) override;
+    // Whether the engine can connect to such a chip: one with the usual debug port that needs no
+    // steps of its own for it.
+    static bool canServe(const QString& chipName, const QString& core, int accessPort);
     void programFile(const QString& filePath, uint32_t baseAddress, bool verify = true) override;
     void verifyFile(const QString& filePath, uint32_t baseAddress) override;
     void readMemory(uint64_t address, uint64_t byteCount, const QString& outputFile) override;
@@ -88,7 +92,9 @@ private:
     QThread m_thread;
     QObject* m_worker;  // lives in m_thread; jobs are posted to it
     ChipDatabase m_chips;  // used by the worker thread only
-    ChipDatabase m_memoryMaps;  // the same data for queryMemoryMap(), which runs in the caller's thread
+    ChipDatabase m_memoryMaps;  // the same data for the caller's thread: queryMemoryMap(), handlesTarget()
+    QString m_askedChip;        // the last question to handlesTarget() about a chip, and the answer
+    bool m_servesAskedChip = false;
     std::atomic<bool> m_cancel{false};
 
     TargetSettings m_target;

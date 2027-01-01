@@ -51,8 +51,8 @@ native::ProbeDescription chooseProbe(const QString& selector) {
         if (NativeEngine::selectorMatches(selector, p.vendorId, p.productId, QString::fromStdString(p.serial))) return p;
     }
     throw ProbeError(ProbeError::Kind::Unsupported,
-                     "ColdHex's own engine cannot use this probe. It supports ST-Link and CMSIS-DAP v2 probes with the "
-                     "WinUSB driver. Switch it off in the Tools menu to use probe-rs.");
+                     "ColdHex's own engine cannot use this probe. It supports ST-Link and CMSIS-DAP probes with the "
+                     "drivers of the system. Switch it off in the Tools menu to use probe-rs.");
 }
 
 std::unique_ptr<native::DebugProbe> openProbe(const QString& selector) {
@@ -199,7 +199,7 @@ NativeEngine::~NativeEngine() {
 }
 
 bool NativeEngine::isAvailable() {
-#ifdef Q_OS_WIN
+#if defined(Q_OS_WIN) || defined(Q_OS_LINUX)
     return true;
 #else
     return false;
@@ -261,9 +261,7 @@ NativeEngine::Outcome NativeEngine::run(const TargetSettings& settings, const Wo
         QString chipError;
         std::optional<DatabaseChip> chip = m_chips.find(settings.chipName, settings.chipDescriptionPath, &chipError);
         if (chip && chip->accessPort != 0) {
-            throw ProbeError(ProbeError::Kind::Unsupported,
-                             "ColdHex's own engine does not support the debug port of this chip yet. Switch it off in "
-                             "the Tools menu to use probe-rs.");
+            throw ProbeError(ProbeError::Kind::Unsupported, "ColdHex's own engine does not support the debug port of this chip yet.");
         }
         const std::unique_ptr<native::DebugProbe> probe = openProbe(settings.probeId);
         probe->setSpeed(settings.speedKhz);
@@ -371,6 +369,34 @@ void NativeEngine::checkTargetConnection() {
     }, Qt::QueuedConnection);
 }
 
+bool NativeEngine::canServe(const QString& chipName, const QString& core, int accessPort) {
+    if (accessPort != 0) return false;
+    // ARMv8-M chips may have TrustZone, which changes how they are stopped and read.
+    if (core != "armv6m" && core != "armv7m" && core != "armv7em") return false;
+    // These need steps of their own to connect or to restart, such as switching on clocks, waking a
+    // mailbox or working around a boot program. probe-rs knows them (its "vendor" folder).
+    static const char* const special[] = {
+        "STM32H7", "GD32H7", "N32H7", "XMC1", "XMC4", "TLE98", "TLE99", "PSC3", "PSE8", "ATSAMD", "ATSAME", "PIC32C", "MEC172",
+        "nRF51", "nRF52", "nRF53", "nRF54", "nRF91", "MIMXRT", "RW61", "LPC55S", "LPC80", "OL23", "MCX", "S32K3", "MKL82",
+        "RP2040", "RP235", "SF32", "EFM32PG1", "EFM32PG2", "EFM32JG1", "EFR32", "CC13", "CC23", "CC26", "CC27", "MSPM0", "MSPS",
+        "MAX32", "T32C", "VA416", "BS21", "ASR6601"};
+    return std::none_of(std::begin(special), std::end(special),
+                        [&](const char* prefix) { return chipName.startsWith(QLatin1String(prefix), Qt::CaseInsensitive); });
+}
+
+bool NativeEngine::handlesTarget(const TargetSettings& settings) {
+    if (settings.protocol != DebugProtocol::Swd) return false;
+    const QString name = settings.chipName.trimmed();
+    if (name.isEmpty() || name.startsWith("Cortex-M", Qt::CaseInsensitive)) return true;
+    const QString question = name + "\n" + settings.chipDescriptionPath;
+    if (question != m_askedChip) {
+        const std::optional<DatabaseChip> chip = m_memoryMaps.find(name, settings.chipDescriptionPath);
+        m_servesAskedChip = chip && canServe(chip->name, chip->core, chip->accessPort);
+        m_askedChip = question;
+    }
+    return m_servesAskedChip;
+}
+
 ChipMemoryMap NativeEngine::queryMemoryMap(const QString& chipName, const QString& chipDescriptionPath) {
     ChipMemoryMap map;
     const std::optional<DatabaseChip> chip = m_memoryMaps.find(chipName, chipDescriptionPath);
@@ -383,6 +409,7 @@ void NativeEngine::requestChipList() {
     QMetaObject::invokeMethod(m_worker, [this]() {
         QList<ChipEntry> chips;
         for (const ChipDatabase::Entry& e : m_chips.chips()) {
+            if (!canServe(e.name, e.core, e.accessPort)) continue;
             // The chips of resources/chips are added by ChipSelector together with the user's files.
             chips.append({e.family, e.name, QString()});
         }

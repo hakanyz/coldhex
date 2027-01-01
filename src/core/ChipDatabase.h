@@ -29,6 +29,7 @@ struct DatabaseChip {
     // The debug access port of the main core. The engine can only use port 0 of the older kind
     // (ADIv5); -1 stands for the newer kind (ADIv6).
     int accessPort = 0;
+    QString core;  // type of the main core, for example "armv7em"
     QList<Region> regions;
     QList<Algorithm> algorithms;
 
@@ -58,6 +59,8 @@ public:
     struct Entry {
         QString family;
         QString name;
+        QString core;
+        int accessPort = -1;
     };
     // The built-in chips the engine can work with (those with a Cortex-M core), by family.
     const QList<Entry>& chips();
@@ -69,7 +72,8 @@ private:
     struct Outline {
         QString name;
         QStringList partNumbers;
-        QString core;  // type of the main core, for example "armv7em"
+        QString core;
+        int accessPort = -1;
     };
     static QList<Outline> outlineOf(const QString& yaml, QString* family = nullptr);
     void buildIndex();

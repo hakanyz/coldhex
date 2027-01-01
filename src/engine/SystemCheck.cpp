@@ -6,7 +6,7 @@ namespace {
 
 QString driverAdvice(const QString& family, bool windows) {
     if (!windows) {
-        return "Install the probe-rs udev rules (the ColdHex .deb does this), then unplug and re-plug the probe "
+        return "Install ColdHex's udev rules (the .deb package does this), then unplug and re-plug the probe "
                "and log out and in again. Your user must be allowed to access USB debug probes.";
     }
     if (family == "ST-Link") {
@@ -34,7 +34,7 @@ bool engineSees(const QList<ProbeInfo>& probes, const UsbDevice& device) {
 
 QList<CheckItem> SystemCheck::evaluateNative(const Input& in) {
     QList<CheckItem> items;
-    items.append({CheckItem::Status::Ok, "ColdHex's own engine is in use", "No other program is needed for ST-Link and CMSIS-DAP probes."});
+    items.append({CheckItem::Status::Ok, "ColdHex's own engine is in use", "It reaches ST-Link and CMSIS-DAP probes directly, without another program."});
     if (in.attached.empty()) {
         items.append({CheckItem::Status::Info, "No debug probe detected",
                       "Connect your ST-Link, J-Link or CMSIS-DAP probe with a USB cable."});
@@ -53,12 +53,14 @@ QList<CheckItem> SystemCheck::evaluateNative(const Input& in) {
                 items.append({CheckItem::Status::Warning, label + " needs SEGGER's software",
                               "Install the J-Link Software from segger.com, then start ColdHex again."});
             }
+        } else if (p.forbidden) {
+            items.append({CheckItem::Status::Warning, label + " may not be used by your user", driverAdvice(QString(), false)});
         } else if (!p.path.empty()) {
             items.append({CheckItem::Status::Ok, label + " ready", QString()});
         } else if (p.hid) {
-            items.append({CheckItem::Status::Warning, label + " is not supported by this engine yet",
-                          "This probe speaks CMSIS-DAP v1. Switch off \"Use ColdHex's Own Engine\" in the Tools menu to use it "
-                          "through probe-rs, or update the firmware of the probe to CMSIS-DAP v2."});
+            // Windows brings the driver along, so there is nothing to install.
+            items.append({CheckItem::Status::Warning, label + " cannot be used",
+                          "Unplug the probe and plug it in again."});
         } else {
             const bool stLink = p.family == native::ProbeFamily::StLink;
             items.append({CheckItem::Status::Warning, label + " cannot be used",

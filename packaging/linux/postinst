@@ -3,6 +3,6 @@ set -e
 # Apply the new USB access rules without a reboot.
 if command -v udevadm >/dev/null 2>&1; then
     udevadm control --reload-rules || true
-    udevadm trigger --subsystem-match=usb || true
+    udevadm trigger --subsystem-match=usb --subsystem-match=hidraw || true
 fi
 exit 0

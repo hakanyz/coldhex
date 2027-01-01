@@ -27,6 +27,9 @@ find_package(Qt6 REQUIRED COMPONENTS Widgets Network)
 add_library(coldhex_native STATIC
     src/native/DebugProbe.h
     src/native/UsbPipe.h
+    src/native/UsbPipe.cpp
+    src/native/LinuxProbes.h
+    src/native/LinuxProbes.cpp
     src/native/StLinkProbe.h
     src/native/StLinkProbe.cpp
     src/native/CmsisDapProbe.h
@@ -47,7 +50,9 @@ target_compile_options(coldhex_native PRIVATE -Wall -Wextra)
 if(WIN32)
     target_sources(coldhex_native PRIVATE src/native/UsbPipeWindows.cpp)
     target_compile_definitions(coldhex_native PRIVATE UNICODE _UNICODE NOMINMAX)
-    target_link_libraries(coldhex_native PUBLIC winusb setupapi cfgmgr32 ole32)
+    target_link_libraries(coldhex_native PUBLIC winusb hid setupapi cfgmgr32 ole32)
+elseif(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    target_sources(coldhex_native PRIVATE src/native/UsbPipeLinux.cpp)
 else()
     target_sources(coldhex_native PRIVATE src/native/UsbPipeStub.cpp)
 endif()

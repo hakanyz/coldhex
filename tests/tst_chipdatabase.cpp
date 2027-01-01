@@ -150,6 +150,17 @@ private slots:
         QVERIFY(families.contains("STM32F407VE"));
         QVERIFY(!families.contains("STM32F407VETx"));  // a part number: can be found, but is not listed
         for (auto it = families.cbegin(); it != families.cend(); ++it) QVERIFY2(!it.key().contains("riscv"), qPrintable(it.key()));
+
+        // The quick look for the list has to agree with the proper reading of the file.
+        int other = 0;
+        for (int i = 0; i < db.chips().size(); i += 60) {
+            const ChipDatabase::Entry e = db.chips().at(i);
+            const auto chip = db.find(e.name, {});
+            QVERIFY2(chip, qPrintable(e.name));
+            QVERIFY2(chip->accessPort == e.accessPort && chip->core == e.core, qPrintable(e.name));
+            if (e.accessPort != 0) ++other;
+        }
+        QVERIFY(other > 0);
     }
 
     void neverTakesExternalFlashForTheProgramFlash() {

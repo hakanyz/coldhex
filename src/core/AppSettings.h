@@ -27,7 +27,7 @@ struct UiSettings {
     bool verifyAfterFlash = true;
     bool resetAfterFlash = true;
     bool connectUnderReset = false;
-    bool useNativeEngine = false;
+    bool useNativeEngine = true;
 
     QByteArray geometry;
     QByteArray windowState;

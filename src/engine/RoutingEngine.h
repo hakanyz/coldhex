@@ -8,10 +8,11 @@
 // engines are passed on, so the rest of the program sees one engine.
 //
 // When setNativeEnabled(true) was called, ColdHex's own engine takes the place of probe-rs for all
-// probes but J-Links. Lock and Unlock go to probe-rs for the chips it has no recipe for.
+// probes but J-Links. Chips it cannot connect to, JTAG, and Lock and Unlock for the chips it has no
+// recipe for still go to probe-rs, without the user having to care.
 //
-// The probe list and the chip list come from ColdHex's own engine when it is switched on, otherwise
-// from probe-rs. Memory maps always come from ColdHex's own data; probe-rs is only asked for chips
+// The probe list comes from ColdHex's own engine when it is switched on, otherwise from probe-rs.
+// The chip list then holds what either of the two can work with. Memory maps always come from ColdHex's own data; probe-rs is only asked for chips
 // that are missing there.
 class RoutingEngine : public IProgrammerEngine {
     Q_OBJECT
@@ -51,9 +52,10 @@ public:
     bool usesJLink() const { return m_active == m_jlink && m_jlink != nullptr; }
 
 private:
-    // Picks the engine for a probe selector. A running connection is closed first when the
-    // engine changes, since the old engine cannot serve the new probe.
-    void select(const QString& probeSelector);
+    // Picks the engine for the present settings. A running connection is closed first when the
+    // engine changes, since the old engine cannot serve the new target.
+    void select();
+    void onChipList(IProgrammerEngine* engine, bool ok, const QList<ChipEntry>& chips, const QString& error);
     // The engine for Lock and Unlock, ready to use.
     IProgrammerEngine* protectionEngine();
 
@@ -62,5 +64,11 @@ private:
     IProgrammerEngine* m_native;
     bool m_nativeEnabled = false;
     IProgrammerEngine* m_active;
-    TargetSettings m_settings;  // the last ones, for Lock and Unlock
+    TargetSettings m_settings;  // the last ones
+
+    // Chip lists that are still to come, and what came so far.
+    int m_listsToCome = 0;
+    QList<ChipEntry> m_nativeChips;
+    QList<ChipEntry> m_probeRsChips;
+    QString m_chipListError;
 };

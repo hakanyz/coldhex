@@ -8,8 +8,8 @@
 
 namespace native {
 
-// CMSIS-DAP v2 probes (USB bulk), after ARM's public CMSIS-DAP specification.
-// CMSIS-DAP v1 (USB HID) is not supported yet.
+// CMSIS-DAP probes, after ARM's public CMSIS-DAP specification. The commands of v1 (USB HID) and v2
+// (USB bulk) are the same; the pipe takes care of the difference.
 class CmsisDapProbe : public DebugProbe {
 public:
     CmsisDapProbe(std::unique_ptr<UsbPipe> pipe, const std::string& usbName);

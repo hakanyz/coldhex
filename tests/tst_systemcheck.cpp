@@ -55,7 +55,15 @@ private slots:
         QVERIFY(allText(SystemCheck::evaluate(in)).contains("STSW-LINK009"));
 
         in.attached = {attached(ProbeFamily::CmsisDap, "", "HIDUSB", true)};
-        QVERIFY(allText(SystemCheck::evaluate(in)).contains("CMSIS-DAP v1"));
+        QVERIFY(SystemCheck::needsAttention(SystemCheck::evaluate(in)));
+        in.attached = {attached(ProbeFamily::CmsisDap, "path", "HIDUSB", true)};  // CMSIS-DAP v1
+        QVERIFY(!SystemCheck::needsAttention(SystemCheck::evaluate(in)));
+
+        native::ProbeDescription closed = attached(ProbeFamily::StLink, "path", "");  // Linux without the udev rules
+        closed.forbidden = true;
+        in.attached = {closed};
+        QVERIFY(SystemCheck::needsAttention(SystemCheck::evaluate(in)));
+        QVERIFY(allText(SystemCheck::evaluate(in)).contains("udev"));
 
         in.attached = {attached(ProbeFamily::JLink, "", "JLINKARM")};
         QVERIFY(SystemCheck::needsAttention(SystemCheck::evaluate(in)));

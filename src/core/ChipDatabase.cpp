@@ -167,6 +167,7 @@ std::optional<DatabaseChip> DatabaseChip::fromYaml(const QString& yaml, const QS
     // The first core is the main one; it runs the flash algorithm.
     const YamlNode core = (*variant)["cores"].list.value(0);
     if (!isCortexM(core["type"].text)) return fail(QString("%1 has no Cortex-M core.").arg(chip.name));
+    chip.core = core["type"].text;
     const QString coreName = core["name"].text;
     const YamlNode& port = core["core_access_options"]["ap"];
     chip.accessPort = port.tag == "v1" ? int(port.number()) : -1;
@@ -202,7 +203,7 @@ std::optional<DatabaseChip> DatabaseChip::fromYaml(const QString& yaml, const QS
 
 QList<ChipDatabase::Outline> ChipDatabase::outlineOf(const QString& yaml, QString* family) {
     // "- name: X" at the indentation of the variants, the lines "- X" below "package_variants:",
-    // and the first "type:" of each variant. Much faster than reading the whole file properly.
+    // and the first "type:" and "ap:" of each variant. Much faster than reading the whole file properly.
     QList<Outline> outlines;
     bool inVariants = false;
     int variantIndent = -1;
@@ -227,11 +228,15 @@ QList<ChipDatabase::Outline> ChipDatabase::outlineOf(const QString& yaml, QStrin
         }
         if (text.startsWith(QLatin1String("- name:"))) {
             if (variantIndent < 0) variantIndent = indent;
-            if (indent == variantIndent) outlines.append({plain(text.mid(7)), {}, {}});
+            if (indent == variantIndent) outlines.append({plain(text.mid(7)), {}, {}, -1});
         } else if (text == QLatin1String("package_variants:")) {
             packageIndent = indent;
         } else if (text.startsWith(QLatin1String("type:")) && !outlines.isEmpty() && outlines.last().core.isEmpty()) {
             outlines.last().core = plain(text.mid(5));
+        } else if (text.startsWith(QLatin1String("ap: !v1 ")) && !outlines.isEmpty() && outlines.last().accessPort < 0) {
+            bool ok = false;
+            const int port = plain(text.mid(8)).toInt(&ok, 0);
+            if (ok) outlines.last().accessPort = port;
         }
     }
     return outlines;
@@ -257,7 +262,7 @@ void ChipDatabase::buildIndex() {
                     const QString key = name.toLower();
                     if (!m_files.contains(key)) m_files.insert(key, file.fileName());
                 }
-                if (isCortexM(o.core)) m_chips.append({family, o.name});
+                if (isCortexM(o.core)) m_chips.append({family, o.name, o.core, o.accessPort});
             }
         }
     }

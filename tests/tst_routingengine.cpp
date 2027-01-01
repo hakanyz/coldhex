@@ -94,24 +94,54 @@ private slots:
         QVERIFY(!router.usesNative());
     }
 
+    void whatTheNativeEngineCannotDoGoesToProbeRs() {
+        MockEngine probeRs, jlink, native;
+        RoutingEngine router(&probeRs, &jlink, nullptr, &native);
+        router.setNativeEnabled(true);
+        TargetSettings target = settingsFor("0483:3748");
+        router.configureTarget(target);
+        QVERIFY(router.usesNative());
+
+        target.protocol = DebugProtocol::Jtag;
+        router.configureTarget(target);
+        QVERIFY(!router.usesNative());
+        router.eraseTarget();
+        QCOMPARE(probeRs.commands, (QStringList{"erase"}));
+        probeRs.finish(true);
+
+        target.protocol = DebugProtocol::Swd;
+        native.handlesAnyTarget = false;  // a chip that needs special steps
+        router.configureTarget(target);
+        QVERIFY(!router.usesNative());
+        native.handlesAnyTarget = true;
+        router.connectTarget("STM32F407VG", 4000, "0483:3748");  // a new chip without configureTarget()
+        QVERIFY(router.usesNative());
+        QCOMPARE(native.commands, (QStringList{"connect@4000"}));
+    }
+
     void listsComeFromTheEngineInUse() {
         MockEngine probeRs, native;
-        probeRs.chips = {{"Old", "A", {}}};
+        probeRs.chips = {{"Old", "A", {}}, {"Old", "b", {}}};
         native.chips = {{"New", "B", {}}};
         probeRs.memory.regions = {{0, 1, true}};
         native.memory.regions = {{0, 2, true}};
         RoutingEngine router(&probeRs, nullptr, nullptr, &native);
         QSignalSpy lists(&router, &IProgrammerEngine::chipListReady);
-        const auto lastName = [&]() { return lists.last()[1].value<QList<ChipEntry>>().first().name; };
+        const auto lastNames = [&]() {
+            QStringList names;
+            for (const ChipEntry& chip : lists.last()[1].value<QList<ChipEntry>>()) names << chip.name;
+            return names.join(' ');
+        };
 
         router.requestChipList();
-        QCOMPARE(lastName(), QString("A"));
+        QCOMPARE(lastNames(), QString("A b"));
         // The own chip data is used even when the engine is off: it knows the flash better.
         QCOMPARE(router.queryMemoryMap("X", {}).regions.first().size, uint64_t(2));
 
         router.setNativeEnabled(true);
         router.requestChipList();
-        QCOMPARE(lastName(), QString("B"));
+        QCOMPARE(int(lists.size()), 2);
+        QCOMPARE(lastNames(), QString("B A"));  // what either of them can do, each chip once
         QCOMPARE(router.queryMemoryMap("X", {}).regions.first().size, uint64_t(2));
         native.memory.regions.clear();  // a chip only probe-rs knows
         QCOMPARE(router.queryMemoryMap("X", {}).regions.first().size, uint64_t(1));

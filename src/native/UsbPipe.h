@@ -8,13 +8,15 @@
 
 namespace native {
 
-// A pair of USB bulk endpoints. An interface, so that the drivers can be tested without hardware.
+// Carries messages to a probe and back. An interface, so that the drivers can be tested without hardware.
 class UsbPipe {
 public:
     virtual ~UsbPipe() = default;
     virtual void write(const uint8_t* data, size_t size) = 0;
     // Reads one transfer of at most `size` bytes and returns how many arrived.
     virtual size_t read(uint8_t* data, size_t size) = 0;
+    // The longest message that fits, or 0 when the connection itself sets no limit.
+    virtual size_t largestMessage() const { return 0; }
 };
 
 enum class ProbeFamily { StLink, CmsisDap, JLink };
@@ -28,11 +30,15 @@ struct ProbeDescription {
     std::string name;    // what the device calls itself
     std::string path;    // for openUsbPipe(); empty when this program cannot use the probe directly
     std::string driver;  // what the system uses for it, for example "WINUSB"; may be empty
-    bool hid = false;    // CMSIS-DAP v1, which works over USB HID and is not supported yet
+    bool hid = false;    // CMSIS-DAP v1, which works over USB HID
+    bool forbidden = false;  // Linux: the user has no permission for it
 };
 
-// Every debug probe the system sees, also those without a usable driver. Windows only so far;
-// other systems give an empty list.
+// ST's own probes, by their USB numbers.
+bool isStLink(uint16_t vendorId, uint16_t productId);
+
+// Every debug probe the system sees, also those without a usable driver. Windows and Linux; other
+// systems give an empty list.
 std::vector<ProbeDescription> listAttachedProbes();
 
 // Only those that openUsbPipe() can open. J-Links are never among them: SEGGER's software is

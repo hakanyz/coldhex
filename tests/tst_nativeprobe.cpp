@@ -1,10 +1,12 @@
 #include <QtTest>
 #include "native/ArmTarget.h"
 #include "native/CmsisDapProbe.h"
+#include "native/LinuxProbes.h"
 #include "native/StLinkProbe.h"
 #include <deque>
 #include <functional>
 #include <map>
+#include <set>
 
 using namespace native;
 using Bytes = std::vector<uint8_t>;
@@ -35,6 +37,65 @@ private:
     Handler m_handler;
     std::deque<Bytes> m_answers;
 };
+
+// Like CMSIS-DAP v1 over HID: every message is filled up to one report, longer ones do not fit.
+class ReportPipe : public ScriptedPipe {
+public:
+    ReportPipe(Handler handler, size_t report)
+        : ScriptedPipe([handler, report](const Bytes& request) {
+              if (request.size() > report) throw ProbeError(ProbeError::Kind::Usb, "too long");
+              Bytes padded = request;
+              padded.resize(report, 0);
+              Bytes answer = handler(padded);
+              answer.resize(report, 0xEE);
+              return answer;
+          }), m_report(report) {}
+    size_t largestMessage() const override { return m_report; }
+
+private:
+    size_t m_report;
+};
+
+// The files of /sys, as far as the search for probes looks at them.
+class FakeFiles : public FileTree {
+public:
+    std::map<std::string, std::string> files;
+
+    std::vector<std::string> list(const std::string& folder) const override {
+        std::set<std::string> names;
+        for (const auto& file : files) {
+            if (file.first.rfind(folder + "/", 0) != 0) continue;
+            const std::string rest = file.first.substr(folder.size() + 1);
+            names.insert(rest.substr(0, rest.find('/')));
+        }
+        return {names.begin(), names.end()};
+    }
+    std::string read(const std::string& file) const override {
+        const auto found = files.find(file);
+        return found == files.end() ? std::string() : found->second;
+    }
+
+    void addDevice(const std::string& name, const char* vendor, const char* product, const char* text, const Bytes& descriptors) {
+        const std::string folder = "/usb/" + name + "/";
+        files[folder + "idVendor"] = std::string(vendor) + "\n";
+        files[folder + "idProduct"] = std::string(product) + "\n";
+        files[folder + "product"] = std::string(text) + "\n";
+        files[folder + "serial"] = "S" + name + "\n";
+        files[folder + "busnum"] = "1\n";
+        files[folder + "devnum"] = "12\n";
+        files[folder + "bConfigurationValue"] = "1\n";
+        files[folder + "descriptors"] = std::string(descriptors.begin(), descriptors.end());
+        files["/usb/" + name + ":1.0/bInterfaceNumber"] = "00\n";
+    }
+};
+
+Bytes operator+(Bytes a, const Bytes& b) {
+    a.insert(a.end(), b.begin(), b.end());
+    return a;
+}
+Bytes deviceAndConfiguration() { return Bytes{18, 1, 0, 2, 0, 0, 0, 64, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1} + Bytes{9, 2, 0, 0, 1, 1, 0, 0, 0}; }
+Bytes interface_(uint8_t number, uint8_t setting, uint8_t type) { return {9, 4, number, setting, 0, type, 0, 0, 0}; }
+Bytes endpoint(uint8_t address, uint8_t type, uint16_t size) { return {7, 5, address, type, uint8_t(size), uint8_t(size >> 8), 0}; }
 
 // A Cortex-M4 whose debug registers behave like the real ones as far as ArmTarget uses them.
 class FakeChipProbe : public DebugProbe {
@@ -154,14 +215,18 @@ private slots:
 
     void cmsisDapReadsMemoryInPackets_data() {
         QTest::addColumn<int>("packetSize");
-        QTest::newRow("full speed") << 64;
-        QTest::newRow("large packets") << 512;
+        QTest::addColumn<int>("report");  // 0 = CMSIS-DAP v2
+        QTest::newRow("full speed") << 64 << 0;
+        QTest::newRow("large packets") << 512 << 0;
+        QTest::newRow("v1") << 64 << 64;
+        QTest::newRow("v1 that promises too much") << 512 << 64;
     }
 
     void cmsisDapReadsMemoryInPackets() {
         QFETCH(int, packetSize);
+        QFETCH(int, report);
         uint32_t tar = 0;
-        CmsisDapProbe probe(std::make_unique<ScriptedPipe>([&](const Bytes& c) -> Bytes {
+        const auto chip = [&](const Bytes& c) -> Bytes {
             switch (c[0]) {
             case 0x00: return c[1] == 0xFF ? Bytes{0, 2, uint8_t(packetSize), uint8_t(packetSize >> 8)} : Bytes{0, 0};
             case 0x05:
@@ -190,7 +255,11 @@ private slots:
             }
             default: return Bytes{c[0], 0};
             }
-        }), "fake");
+        };
+        std::unique_ptr<UsbPipe> pipe;
+        if (report) pipe = std::make_unique<ReportPipe>(chip, size_t(report));
+        else pipe = std::make_unique<ScriptedPipe>(chip);
+        CmsisDapProbe probe(std::move(pipe), "fake");
         std::vector<uint32_t> words(46);  // more than one packet of 64 bytes
         probe.readMemory(0x08000000, words.data(), words.size());
         for (size_t i = 0; i < words.size(); ++i) QCOMPARE(words[i], uint32_t(0x08000000 + 4 * i));
@@ -232,6 +301,75 @@ private slots:
             }
             QVERIFY(cleared);
         }
+    }
+
+    void linuxFindsAnStLinkAndItsEndpoints() {
+        FakeFiles files;
+        files.addDevice("1-3", "0483", "374b", "STM32 STLink",
+                        deviceAndConfiguration() + interface_(0, 0, 0xFF) + endpoint(0x81, 2, 64) + endpoint(0x01, 2, 64)
+                            + endpoint(0x82, 2, 64) + interface_(1, 0, 8) + endpoint(0x83, 2, 64) + endpoint(0x03, 2, 64));
+        files.addDevice("1-4", "046d", "c52f", "USB Receiver", deviceAndConfiguration() + interface_(0, 0, 3) + endpoint(0x81, 3, 8));
+        files.addDevice("1-5", "1366", "0101", "J-Link", {});
+        const std::vector<ProbeDescription> probes = findLinuxProbes(files, "/usb");
+        QCOMPARE(int(probes.size()), 2);  // the mouse is none
+        QVERIFY(probes[0].family == ProbeFamily::StLink);
+        QCOMPARE(probes[0].serial, std::string("S1-3"));
+        const LinuxProbePath path = LinuxProbePath::fromText(probes[0].path);
+        QCOMPARE(path.file, std::string("/dev/bus/usb/001/012"));
+        QCOMPARE(int(path.in), 0x81);
+        QCOMPARE(int(path.out), 0x01);
+        QVERIFY(probes[1].family == ProbeFamily::JLink);
+        QVERIFY(probes[1].path.empty());
+    }
+
+    void linuxPrefersVersion2OfCmsisDap() {
+        // The endpoints are not in the order of their numbers: the later IN endpoint is SWO.
+        const Bytes v2 = interface_(1, 0, 0xFF) + endpoint(0x02, 2, 512) + endpoint(0x84, 2, 512) + endpoint(0x83, 2, 512)
+                         + interface_(1, 1, 0xFF) + endpoint(0x85, 2, 512);
+        FakeFiles files;
+        files.addDevice("2-1.4", "36b7", "0204", "CMSIS-DAP V2",
+                        deviceAndConfiguration() + interface_(0, 0, 3) + endpoint(0x81, 3, 64) + endpoint(0x01, 3, 64) + v2);
+        files.files["/usb/2-1.4:1.0/interface"] = "CMSIS-DAP\n";
+        files.files["/usb/2-1.4:1.1/interface"] = "CMSIS-DAP V2\n";
+        // Report descriptor of a CMSIS-DAP v1 interface: 64 bytes in, 64 out, 1 byte feature.
+        const Bytes report{0x06, 0x00, 0xFF, 0x09, 0x01, 0xA1, 0x01, 0x15, 0x00, 0x26, 0xFF, 0x00, 0x75, 0x08, 0x95, 0x40, 0x09, 0x01,
+                           0x81, 0x02, 0x95, 0x40, 0x09, 0x01, 0x91, 0x02, 0x95, 0x01, 0x09, 0x01, 0xB1, 0x02, 0xC0};
+        const std::string hid = "/usb/2-1.4:1.0/0003:36B7:0204.0007";
+        files.files[hid + "/report_descriptor"] = std::string(report.begin(), report.end());
+        files.files[hid + "/hidraw/hidraw3/dev"] = "241:3\n";
+
+        std::vector<ProbeDescription> probes = findLinuxProbes(files, "/usb");
+        QCOMPARE(int(probes.size()), 1);
+        QVERIFY(!probes[0].hid);
+        LinuxProbePath path = LinuxProbePath::fromText(probes[0].path);
+        QCOMPARE(int(path.interface), 1);
+        QCOMPARE(int(path.in), 0x84);
+        QCOMPARE(int(path.out), 0x02);
+        QCOMPARE(int(path.inSize), 512);
+
+        // The same probe with older firmware, which has only v1.
+        const Bytes v1 = deviceAndConfiguration() + interface_(0, 0, 3) + endpoint(0x81, 3, 64) + endpoint(0x01, 3, 64);
+        files.files["/usb/2-1.4/descriptors"] = std::string(v1.begin(), v1.end());
+        probes = findLinuxProbes(files, "/usb");
+        QCOMPARE(int(probes.size()), 1);
+        QVERIFY(probes[0].hid);
+        path = LinuxProbePath::fromText(probes[0].path);
+        QCOMPARE(path.file, std::string("/dev/hidraw3"));
+        QCOMPARE(int(path.inSize), 64);
+        QCOMPARE(int(path.outSize), 64);
+    }
+
+    void linuxSurvivesDamagedDescriptors() {
+        const Bytes good = deviceAndConfiguration() + interface_(0, 0, 0xFF) + endpoint(0x81, 2, 64) + endpoint(0x01, 2, 64);
+        for (size_t size = 0; size < good.size(); ++size) {
+            FakeFiles files;
+            files.addDevice("1-1", "0483", "3748", "", Bytes(good.begin(), good.begin() + long(size)));
+            const std::vector<ProbeDescription> probes = findLinuxProbes(files, "/usb");
+            QCOMPARE(int(probes.size()), 1);
+            QVERIFY(probes[0].path.empty());  // seen, but not usable
+        }
+        QVERIFY(LinuxProbePath::fromText("").file.empty());
+        QVERIFY(LinuxProbePath::fromText("/dev/hidraw3|1|2").file.empty());
     }
 
     void normalConnectDoesNotDisturbTheProgram() {

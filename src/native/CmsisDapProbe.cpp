@@ -59,6 +59,8 @@ CmsisDapProbe::CmsisDapProbe(std::unique_ptr<UsbPipe> pipe, const std::string& u
     : m_pipe(std::move(pipe)), m_name(usbName) {
     const Bytes size = command({DAP_INFO, 0xFF}, 2);
     if (size[1] == 2 && size.size() >= 4) m_packetSize = std::max<size_t>(64, size[2] | size[3] << 8);
+    const size_t limit = m_pipe->largestMessage();
+    if (limit != 0) m_packetSize = std::min(m_packetSize, limit);
 
     const std::string product = infoText(0x02);
     if (!product.empty()) m_name = product;

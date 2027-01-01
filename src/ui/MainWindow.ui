@@ -758,10 +758,10 @@
     <bool>true</bool>
    </property>
    <property name="text">
-    <string>Use ColdHex's Own Engine (Beta)</string>
+    <string>Use ColdHex's Own Engine</string>
    </property>
    <property name="toolTip">
-    <string>Talk to ST-Link and CMSIS-DAP v2 probes directly instead of through probe-rs (SWD only)</string>
+    <string>Talk to ST-Link and CMSIS-DAP probes directly instead of through probe-rs. JTAG and some chips still use probe-rs.</string>
    </property>
   </action>
   <action name="actionRefreshProbes">

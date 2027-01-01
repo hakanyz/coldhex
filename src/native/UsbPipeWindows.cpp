@@ -1,5 +1,6 @@
-// USB access on Windows through WinUSB, which is part of the system. ST's own ST-Link driver and
-// CMSIS-DAP v2 probes both use it, so nothing has to be installed.
+// USB access on Windows through WinUSB and the HID driver, which are part of the system. ST's own
+// ST-Link driver and CMSIS-DAP v2 probes use WinUSB, CMSIS-DAP v1 probes are HID devices, so nothing
+// has to be installed.
 #include "UsbPipe.h"
 #include "DebugProbe.h"
 
@@ -7,6 +8,9 @@
 #include <cfgmgr32.h>
 #include <setupapi.h>
 #include <winusb.h>
+extern "C" {  // the header of MinGW does not say this itself
+#include <hidsdi.h>
+}
 
 #include <algorithm>
 #include <cwchar>
@@ -91,9 +95,7 @@ std::wstring interfaceGuid(HDEVINFO list, SP_DEVINFO_DATA& device) {
     return result;
 }
 
-std::wstring devicePath(const std::wstring& guidText, const std::wstring& instanceId) {
-    GUID guid;
-    if (CLSIDFromString(guidText.c_str(), &guid) != NOERROR) return {};
+std::wstring devicePath(const GUID& guid, const std::wstring& instanceId) {
     DeviceList list(SetupDiGetClassDevsW(&guid, instanceId.c_str(), nullptr, DIGCF_PRESENT | DIGCF_DEVICEINTERFACE));
     if (!list.valid()) return {};
     SP_DEVICE_INTERFACE_DATA item = {};
@@ -109,6 +111,23 @@ std::wstring devicePath(const std::wstring& guidText, const std::wstring& instan
     return detail->DevicePath;
 }
 
+std::wstring winUsbPath(HDEVINFO list, SP_DEVINFO_DATA& device, const std::wstring& instanceId) {
+    GUID guid;
+    if (CLSIDFromString(interfaceGuid(list, device).c_str(), &guid) != NOERROR) return {};
+    return devicePath(guid, instanceId);
+}
+
+// Windows puts a second device on top of a HID interface; that one can be opened.
+std::wstring hidPath(const SP_DEVINFO_DATA& device) {
+    DEVINST child = 0;
+    wchar_t id[MAX_DEVICE_ID_LEN + 1] = {};
+    if (CM_Get_Child(&child, device.DevInst, 0) != CR_SUCCESS
+        || CM_Get_Device_IDW(child, id, MAX_DEVICE_ID_LEN, 0) != CR_SUCCESS) return {};
+    GUID guid;
+    HidD_GetHidGuid(&guid);
+    return devicePath(guid, id);
+}
+
 // "USB\VID_0483&PID_374B\066BFF..." -> the last part. Windows makes up a text with '&' in it
 // when the device has no serial number.
 std::string serialFromInstance(const std::wstring& instanceId) {
@@ -116,14 +135,6 @@ std::string serialFromInstance(const std::wstring& instanceId) {
     if (slash == std::wstring::npos) return {};
     const std::wstring last = instanceId.substr(slash + 1);
     return last.find(L'&') == std::wstring::npos ? toUtf8(last) : std::string();
-}
-
-bool isStLink(unsigned product) {
-    switch (product) {
-    case 0x3744: case 0x3748: case 0x374A: case 0x374B: case 0x374D: case 0x374E: case 0x374F:
-    case 0x3742: case 0x3752: case 0x3753: case 0x3754: case 0x3755: case 0x3757: return true;
-    default: return false;
-    }
 }
 
 class WinUsbPipe : public UsbPipe {
@@ -198,6 +209,80 @@ private:
     UCHAR m_out = 0;
 };
 
+// CMSIS-DAP v1: every message is one HID report of a fixed size. Windows puts the number of the
+// report in front of it, which is 0 because these probes have only one.
+class HidPipe : public UsbPipe {
+public:
+    explicit HidPipe(const std::wstring& path) {
+        m_file = CreateFileW(path.c_str(), GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr,
+                             OPEN_EXISTING, FILE_FLAG_OVERLAPPED, nullptr);
+        if (m_file == INVALID_HANDLE_VALUE) usbError("cannot open the probe");
+        m_event = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+        PHIDP_PREPARSED_DATA description = nullptr;
+        HIDP_CAPS sizes = {};
+        if (HidD_GetPreparsedData(m_file, &description)) {
+            HidP_GetCaps(description, &sizes);
+            HidD_FreePreparsedData(description);
+        }
+        if (!m_event || sizes.InputReportByteLength < 2 || sizes.OutputReportByteLength < 2) {
+            close();
+            throw ProbeError(ProbeError::Kind::Usb, "the probe has no usable HID reports");
+        }
+        m_input.resize(sizes.InputReportByteLength);
+        m_output.resize(sizes.OutputReportByteLength);
+        HidD_FlushQueue(m_file);  // answers meant for a program that was killed
+    }
+
+    ~HidPipe() override { close(); }
+    HidPipe(const HidPipe&) = delete;
+    HidPipe& operator=(const HidPipe&) = delete;
+
+    size_t largestMessage() const override { return std::min(m_input.size(), m_output.size()) - 1; }
+
+    void write(const uint8_t* data, size_t size) override {
+        if (size > m_output.size() - 1) throw ProbeError(ProbeError::Kind::Usb, "the message is too long for the probe");
+        std::fill(m_output.begin(), m_output.end(), uint8_t(0));
+        std::copy(data, data + size, m_output.begin() + 1);
+        OVERLAPPED state = {};
+        state.hEvent = m_event;
+        finish(WriteFile(m_file, m_output.data(), DWORD(m_output.size()), nullptr, &state), state, "sending to the probe failed");
+    }
+
+    // The report is always complete; what follows the answer in it is padding.
+    size_t read(uint8_t* data, size_t size) override {
+        OVERLAPPED state = {};
+        state.hEvent = m_event;
+        const size_t got = finish(ReadFile(m_file, m_input.data(), DWORD(m_input.size()), nullptr, &state), state,
+                                  "reading from the probe failed");
+        const size_t count = std::min(size, got > 0 ? got - 1 : 0);
+        std::copy_n(m_input.begin() + 1, count, data);
+        return count;
+    }
+
+private:
+    size_t finish(BOOL done, OVERLAPPED& state, const char* what) {
+        DWORD count = 0;
+        if (!done && GetLastError() != ERROR_IO_PENDING) usbError(what);
+        if (GetOverlappedResultEx(m_file, &state, &count, kTimeoutMs, FALSE)) return count;
+        const DWORD code = GetLastError();
+        // Windows must not write into our buffers any more once this function is left.
+        CancelIoEx(m_file, &state);
+        GetOverlappedResult(m_file, &state, &count, TRUE);
+        SetLastError(code == WAIT_TIMEOUT ? ERROR_SEM_TIMEOUT : code);
+        usbError(what);
+    }
+
+    void close() {
+        if (m_event) CloseHandle(m_event);
+        CloseHandle(m_file);
+    }
+
+    HANDLE m_file = INVALID_HANDLE_VALUE;
+    HANDLE m_event = nullptr;
+    std::vector<uint8_t> m_input;
+    std::vector<uint8_t> m_output;
+};
+
 }  // namespace
 
 std::vector<ProbeDescription> listAttachedProbes() {
@@ -221,7 +306,7 @@ std::vector<ProbeDescription> listAttachedProbes() {
         probe.driver = toUtf8(driver);
         std::wstring name = reportedName(list.handle, device);
         if (name.empty()) name = stringProperty(list.handle, device, SPDRP_DEVICEDESC);
-        if (vid == 0x0483 && isStLink(pid)) {
+        if (isStLink(probe.vendorId, probe.productId)) {
             probe.family = ProbeFamily::StLink;
         } else if (vid == 0x1366) {
             probe.family = ProbeFamily::JLink;
@@ -234,7 +319,9 @@ std::vector<ProbeDescription> listAttachedProbes() {
         probe.name = toUtf8(name);
         probe.hid = probe.family == ProbeFamily::CmsisDap && driver == L"HIDUSB";
         if (driver == L"WINUSB" && probe.family != ProbeFamily::JLink) {
-            probe.path = toUtf8(devicePath(interfaceGuid(list.handle, device), instanceId));
+            probe.path = toUtf8(winUsbPath(list.handle, device, instanceId));
+        } else if (probe.hid) {
+            probe.path = toUtf8(hidPath(device));
         }
 
         // A part of a composite device has no serial number of its own: ask the parent.
@@ -254,23 +341,20 @@ std::vector<ProbeDescription> listAttachedProbes() {
         }
 
         // The device and each of its interfaces show up here. Keep one entry for each probe: the
-        // first that can be used, otherwise the one that tells most about the driver.
+        // first that can be used, otherwise the one that tells most about the driver. Many probes
+        // offer both versions of CMSIS-DAP; v2 is the faster one.
         const auto known = std::find_if(probes.begin(), probes.end(), [&](const ProbeDescription& p) {
             return p.vendorId == probe.vendorId && p.productId == probe.productId && p.serial == probe.serial;
         });
         if (known == probes.end()) probes.push_back(probe);
+        else if (known->hid && !probe.hid && !probe.path.empty()) *known = probe;
         else if (known->path.empty() && (!probe.path.empty() || known->driver.empty() || known->driver == "USBCCGP")) *known = probe;
     }
     return probes;
 }
 
-std::vector<ProbeDescription> listUsbProbes() {
-    std::vector<ProbeDescription> probes = listAttachedProbes();
-    probes.erase(std::remove_if(probes.begin(), probes.end(), [](const ProbeDescription& p) { return p.path.empty(); }), probes.end());
-    return probes;
-}
-
 std::unique_ptr<UsbPipe> openUsbPipe(const ProbeDescription& probe) {
+    if (probe.hid) return std::make_unique<HidPipe>(toWide(probe.path));
     return std::make_unique<WinUsbPipe>(toWide(probe.path));
 }
 
