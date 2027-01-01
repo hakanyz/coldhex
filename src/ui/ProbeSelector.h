@@ -44,6 +44,7 @@ private slots:
     void onProbeListReady(bool success, const QList<ProbeInfo>& probes, const QString& error);
 
 private:
+    int findProbe(const QString& label) const;
     void scheduleRefresh();
     void onTimer();
 

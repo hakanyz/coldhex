@@ -2,10 +2,12 @@
 # "uaccess" grants access to the user at the keyboard; no group membership is needed.
 
 # ST-Link (V1, V2, V2-1, V3)
-SUBSYSTEMS=="usb", ATTRS{idVendor}=="0483", ATTRS{idProduct}=="3744|3748|374b|374d|374e|374f|3752|3753|3754|3757", TAG+="uaccess", ENV{ID_MM_DEVICE_IGNORE}="1"
+SUBSYSTEMS=="usb", ATTRS{idVendor}=="0483", ATTRS{idProduct}=="3742|3744|3748|374a|374b|374d|374e|374f|3752|3753|3754|3755|3757", TAG+="uaccess", ENV{ID_MM_DEVICE_IGNORE}="1"
 
 # SEGGER J-Link
 SUBSYSTEMS=="usb", ATTRS{idVendor}=="1366", TAG+="uaccess", ENV{ID_MM_DEVICE_IGNORE}="1"
 
-# CMSIS-DAP / DAPLink
+# CMSIS-DAP: probes have this text in their name. The second line is for those that do not.
+SUBSYSTEMS=="usb", ATTRS{product}=="*CMSIS-DAP*", TAG+="uaccess", ENV{ID_MM_DEVICE_IGNORE}="1"
+SUBSYSTEMS=="usb", ATTRS{product}=="ColdHex Link", TAG+="uaccess", ENV{ID_MM_DEVICE_IGNORE}="1"
 SUBSYSTEMS=="usb", ATTRS{idVendor}=="0d28", ATTRS{idProduct}=="0204", TAG+="uaccess", ENV{ID_MM_DEVICE_IGNORE}="1"

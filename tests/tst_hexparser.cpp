@@ -48,6 +48,20 @@ private slots:
         QCOMPARE(r.data, QByteArray("\xAA\xFF\xFF\xBB", 4));
     }
 
+    void keepsPiecesApartThatHaveAGap() {
+        QTemporaryFile f;
+        // 2 bytes at 0x0000, 2 right behind them, and 1 at 0x10001000 (far away, like nRF52 UICR)
+        writeTemp(f, ":020000000102FB\n:020002000304F5\n:020000041000EA\n:0110000005EA\n:00000001FF\n");
+        const HexParseResult r = HexParser::analyzeHexFile(f.fileName());
+        QVERIFY2(r.success, qPrintable(r.errorMessage));
+        QCOMPARE(r.segments.size(), 2);
+        QCOMPARE(r.segments[0].address, 0u);
+        QCOMPARE(r.segments[0].data, QByteArray("\x01\x02\x03\x04", 4));
+        QCOMPARE(r.segments[1].address, 0x10001000u);
+        QCOMPARE(r.segments[1].data, QByteArray("\x05", 1));
+        QVERIFY(r.data.isEmpty());  // too large to fill the gap
+    }
+
     void sizeOnlyModeSkipsData() {
         QTemporaryFile f;
         writeTemp(f, ":0400000001020304F2\n:00000001FF\n");

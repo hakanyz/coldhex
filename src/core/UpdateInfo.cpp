@@ -148,8 +148,14 @@ bool UpdateInfo::isInstalledByInstaller(const QString& appDirPath) {
     return QFileInfo::exists(QDir(appDirPath).filePath(QStringLiteral("../unins000.exe")));
 }
 
-bool UpdateInfo::canInstall(const ReleaseInfo& release, Platform platform, bool installedByInstaller) {
-    return release.valid && platform == Platform::Windows && installedByInstaller
+bool UpdateInfo::isInstalledByPackage(const QString& appDirPath, const QString& packageLists) {
+    return QDir::cleanPath(appDirPath) == QLatin1String("/usr/bin")
+        && QFileInfo::exists(QDir(packageLists).filePath(QStringLiteral("coldhex.list")));
+}
+
+bool UpdateInfo::canInstall(const ReleaseInfo& release, Platform platform, bool installed) {
+    const QLatin1String package(platform == Platform::Windows ? ".exe" : ".deb");
+    return release.valid && platform != Platform::Other && installed && release.assetName.endsWith(package)
         && !release.assetUrl.isEmpty() && !release.checksumUrl.isEmpty()
         && release.assetSize > 0 && release.assetSize <= kMaxInstallerBytes;
 }
@@ -157,6 +163,10 @@ bool UpdateInfo::canInstall(const ReleaseInfo& release, Platform platform, bool 
 QStringList UpdateInfo::installerArguments() {
     return {QStringLiteral("/SILENT"), QStringLiteral("/SUPPRESSMSGBOXES"), QStringLiteral("/NORESTART"),
             QStringLiteral("/CLOSEAPPLICATIONS"), QStringLiteral("/RELAUNCH")};
+}
+
+QStringList UpdateInfo::packageInstallArguments(const QString& packagePath) {
+    return {QStringLiteral("apt-get"), QStringLiteral("install"), QStringLiteral("-y"), packagePath};
 }
 
 UpdateSettings UpdateSettings::load(QSettings& settings) {

@@ -6,8 +6,8 @@
 #include <QTextBrowser>
 #include <QVBoxLayout>
 
-SystemCheckDialog::SystemCheckDialog(const QString& probeRsPath, QWidget* parent)
-    : QDialog(parent), m_probeRsPath(probeRsPath), m_view(new QTextBrowser(this))
+SystemCheckDialog::SystemCheckDialog(std::function<SystemCheck::Input()> gather, QWidget* parent)
+    : QDialog(parent), m_gather(std::move(gather)), m_view(new QTextBrowser(this))
 {
     setWindowTitle("System Check");
     resize(620, 460);
@@ -26,7 +26,7 @@ SystemCheckDialog::SystemCheckDialog(const QString& probeRsPath, QWidget* parent
 
 bool SystemCheckDialog::runCheck() {
     QApplication::setOverrideCursor(Qt::WaitCursor);
-    const SystemCheck::Input input = SystemCheck::gather(m_probeRsPath);
+    const SystemCheck::Input input = m_gather();
     QApplication::restoreOverrideCursor();
     return showResult(input);
 }

@@ -18,6 +18,7 @@
 #include "engine/ProbeRsLocator.h"
 #include "engine/JLinkLocator.h"
 #include "engine/RoutingEngine.h"
+#include "engine/JLinkCommands.h"
 #include "SystemCheckDialog.h"
 #include <QThread>
 #include <QTimer>
@@ -70,12 +71,19 @@ MainWindow::MainWindow(QWidget *parent)
       ui(new Ui::MainWindow),
       m_probeRsEngine(new ProbeRsEngine(this)),
       m_jlinkEngine(makeJLinkEngine(m_probeRsEngine, this)),
-      m_engine(new RoutingEngine(m_probeRsEngine, m_jlinkEngine, this)),
+      m_nativeEngine(new NativeEngine({":/targets", ":/chips"}, this)),
+      m_engine(new RoutingEngine(m_probeRsEngine, m_jlinkEngine, this, m_nativeEngine)),
       m_coordinator(new FlashCoordinator(m_engine, this)),
       m_memoryModel(new HexMemoryModel(this))
 {
     ui->setupUi(this);
     fillSpeedList();
+    if (m_jlinkEngine) m_jlinkEngine->setChipData(m_engine);
+    {
+        // Before anything asks for a list, so that it comes from the right engine at once.
+        QSettings settings;
+        m_engine->setNativeEnabled(NativeEngine::isAvailable() && AppSettings::load(settings).useNativeEngine);
+    }
 
     // The Firmware Slots box takes the spare height of the settings panel, so its bottom edge
     // lines up with the bottom of the memory viewer next to it.
@@ -97,6 +105,7 @@ MainWindow::MainWindow(QWidget *parent)
     connect(m_probeSelector, &ProbeSelector::probesListed, this, &MainWindow::onProbesListed);
     m_probeInspector = new ProbeInspector(this);
     connect(m_probeInspector, &ProbeInspector::finished, this, &MainWindow::onProbeInspected);
+    connect(m_nativeEngine, &NativeEngine::probeDescribed, this, &MainWindow::onProbeInspected);
     setAcceptDrops(true);
 
     setupUiCustomizations();
@@ -141,6 +150,8 @@ MainWindow::MainWindow(QWidget *parent)
     connect(ui->actionExit, &QAction::triggered, this, &QWidget::close);
     connect(ui->actionRefreshProbes, &QAction::triggered, this, [this]() { m_probeSelector->refresh(true); });
     connect(ui->actionAddChipFile, &QAction::triggered, m_chipSelector, &ChipSelector::addChipFile);
+    ui->actionNativeEngine->setVisible(NativeEngine::isAvailable());
+    connect(ui->actionNativeEngine, &QAction::toggled, this, &MainWindow::onNativeEngineToggled);
     connect(ui->actionSystemCheck, &QAction::triggered, this, &MainWindow::onSystemCheckTriggered);
     connect(ui->actionWiringGuide, &QAction::triggered, this, &MainWindow::onWiringGuideTriggered);
     connect(ui->actionCancel, &QAction::triggered, this, &MainWindow::onCancelTriggered);
@@ -204,20 +215,28 @@ MainWindow::~MainWindow() {
     delete ui;
 }
 
-// The check starts other programs (probe-rs, PowerShell) and waits for them, about a second in all.
+std::function<SystemCheck::Input()> MainWindow::setupCheck() const {
+    if (m_engine->nativeEnabled()) {
+        const QString commander = m_jlinkEngine ? m_jlinkEngine->commanderPath() : QString();
+        return [commander]() { return SystemCheck::gatherNative(commander); };
+    }
+    const QString probeRs = currentProbeRsPath();
+    return [probeRs]() { return SystemCheck::gather(probeRs); };
+}
+
+// For probe-rs, the check starts other programs (probe-rs, PowerShell) and waits about a second.
 // It runs in its own thread so that the window is painted and usable meanwhile.
 void MainWindow::startSetupCheck() {
-    const QString probeRs = currentProbeRsPath();
-    m_setupCheckThread = QThread::create([this, probeRs]() {
-        const SystemCheck::Input input = SystemCheck::gather(probeRs);
-        QMetaObject::invokeMethod(this, [this, probeRs, input]() { onSetupChecked(probeRs, input); }, Qt::QueuedConnection);
+    m_setupCheckThread = QThread::create([this, gather = setupCheck()]() {
+        const SystemCheck::Input input = gather();
+        QMetaObject::invokeMethod(this, [this, input]() { onSetupChecked(input); }, Qt::QueuedConnection);
     });
     m_setupCheckThread->setParent(this);
     m_setupCheckThread->start();
 }
 
-void MainWindow::onSetupChecked(const QString& probeRsPath, const SystemCheck::Input& input) {
-    auto* dialog = new SystemCheckDialog(probeRsPath, this);
+void MainWindow::onSetupChecked(const SystemCheck::Input& input) {
+    auto* dialog = new SystemCheckDialog(setupCheck(), this);
     dialog->setAttribute(Qt::WA_DeleteOnClose);
     if (dialog->showResult(input)) {
         dialog->open();
@@ -234,6 +253,7 @@ void MainWindow::closeEvent(QCloseEvent* event) {
 void MainWindow::restoreSettings() {
     QSettings settings;
     const UiSettings s = AppSettings::load(settings);
+    ui->actionNativeEngine->setChecked(s.useNativeEngine && NativeEngine::isAvailable());
     if (!s.hasSaved) return;
 
     auto selectIfPresent = [](QComboBox* combo, const QString& text) {
@@ -276,6 +296,7 @@ void MainWindow::saveSettings() {
     s.verifyAfterFlash = ui->checkVerifyAfterFlash->isChecked();
     s.resetAfterFlash = ui->checkResetAfterFlash->isChecked();
     s.connectUnderReset = ui->checkConnectUnderReset->isChecked();
+    s.useNativeEngine = ui->actionNativeEngine->isChecked();
     s.geometry = saveGeometry();
     s.windowState = saveState();
 
@@ -395,6 +416,7 @@ void MainWindow::updateUiState() {
     ui->actionVerify->setEnabled(!busy);
     ui->actionResetTarget->setEnabled(!busy);
     ui->actionCancel->setEnabled(busy);
+    ui->actionNativeEngine->setEnabled(!busy);
     if (m_comboProfile) m_comboProfile->setEnabled(!busy);
 }
 
@@ -681,16 +703,19 @@ void MainWindow::onUpdateAvailable(const ReleaseInfo& release, bool manual) {
         return;
     }
 
-    // ColdHex replaces itself only when it was installed by the installer; a copy unpacked from the
-    // zip file is not touched, it only gets the link to the release.
-    const bool canInstall = UpdateInfo::canInstall(release, currentPlatform(),
-                                                   UpdateInfo::isInstalledByInstaller(QCoreApplication::applicationDirPath()));
+    // ColdHex replaces itself only when it was installed by the installer or the .deb package; an
+    // unpacked copy is not touched, it only gets the link to the release.
+    const QString folder = QCoreApplication::applicationDirPath();
+    const bool installed = currentPlatform() == Platform::Linux
+        ? UpdateInfo::isInstalledByPackage(folder) && !QStandardPaths::findExecutable("pkexec").isEmpty()
+        : UpdateInfo::isInstalledByInstaller(folder);
+    const bool canInstall = UpdateInfo::canInstall(release, currentPlatform(), installed);
 
     QMessageBox box(this);
     box.setWindowTitle("Update Available");
     box.setText(QString("A new version of ColdHex (%1) is available!\n\nWould you like to download it now?").arg(release.tag));
 
-    // A copy that cannot replace itself (unpacked from the zip file) gets the release page instead.
+    // A copy that cannot replace itself (unpacked from an archive) gets the release page instead.
     QPushButton* install = box.addButton(canInstall ? "Download && Install" : "View Release", QMessageBox::AcceptRole);
     box.addButton("Remind Me Later", QMessageBox::RejectRole);
     QPushButton* skip = box.addButton("Skip This Version", QMessageBox::DestructiveRole);
@@ -746,12 +771,55 @@ void MainWindow::installUpdate(const QString& installerPath, const ReleaseInfo& 
     }
 
     appendLog("INFO", QString("Installing ColdHex %1: ColdHex closes and opens again.").arg(release.version));
+    if (currentPlatform() == Platform::Linux) {
+        installPackage(installerPath);
+        return;
+    }
     if (!QProcess::startDetached(installerPath, UpdateInfo::installerArguments())) {
         QMessageBox::warning(this, "Update ColdHex", "The installer could not be started.");
         return;
     }
     close();  // saves the settings; the installer waits for ColdHex to end and starts the new version
 }
+
+// Linux: apt replaces the files while ColdHex still runs, then ColdHex starts itself again.
+void MainWindow::installPackage(const QString& packagePath) {
+    // Asked for now: afterwards the system reports the old, deleted file.
+    const QString program = QCoreApplication::applicationFilePath();
+
+    auto* progress = new QProgressDialog("Installing update...", QString(), 0, 0, this);
+    progress->setWindowTitle("ColdHex Updater");
+    progress->setWindowModality(Qt::WindowModal);
+    progress->setMinimumDuration(0);
+    progress->setValue(0);
+
+    auto* installer = new QProcess(this);
+    installer->setProcessChannelMode(QProcess::MergedChannels);
+    installer->setStandardInputFile(QProcess::nullDevice());
+    const auto end = [=](const QString& problem) {
+        progress->close();
+        progress->deleteLater();
+        installer->deleteLater();
+        if (problem.isEmpty()) {
+            if (close()) QProcess::startDetached(program, {});  // close() saves the settings first
+            return;
+        }
+        appendLog("ERROR", "The update was not installed: " + problem);
+        QMessageBox::warning(this, "Update ColdHex",
+            QString("The update was not installed:\n%1\n\nYou can install it yourself in a terminal:\nsudo apt install %2").arg(problem, packagePath));
+    };
+    connect(installer, &QProcess::errorOccurred, this, [=](QProcess::ProcessError error) {
+        if (error == QProcess::FailedToStart) end("pkexec could not be started.");
+    });
+    connect(installer, &QProcess::finished, this, [=](int exitCode, QProcess::ExitStatus status) {
+        if (status == QProcess::NormalExit && exitCode == 0) return end(QString());
+        if (exitCode == 126) return end("The password prompt was closed.");
+        const QString output = QString::fromLocal8Bit(installer->readAll()).trimmed().section('\n', -3);
+        end(output.isEmpty() ? QString("apt-get ended with code %1.").arg(exitCode) : output);
+    });
+    installer->start("pkexec", UpdateInfo::packageInstallArguments(packagePath));
+}
+
 void MainWindow::exportProfiles() {
     QSettings settings;
     const QStringList names = ProfileStore::names(settings);
@@ -1309,6 +1377,10 @@ void MainWindow::onProbesListed(const QStringList& selectors) {
         for (const QString& selector : selectors) {
             if (m_inspectedProbes.contains(selector)) continue;
             m_inspectedProbes.insert(selector);
+            if (m_engine->nativeEnabled() && !JLinkCommands::isJLinkProbe(selector)) {
+                m_nativeEngine->describeProbe(selector);
+                continue;
+            }
             m_probeInspector->inspect(selector,
                                       m_jlinkEngine ? m_jlinkEngine->commanderPath() : QString(),
                                       m_probeRsEngine->helperPath());
@@ -1328,6 +1400,18 @@ void MainWindow::onProbeInspected(const QString& selector, const ProbeDetails& d
     } else {
         appendLog("WARNING", QString("Probe %1: could not read its details: %2").arg(selector, error));
     }
+}
+
+void MainWindow::onNativeEngineToggled(bool enabled) {
+    const bool changed = m_engine->nativeEnabled() != enabled;
+    m_engine->setNativeEnabled(enabled);
+    if (changed) {
+        m_chipSelector->requestChips();
+        m_probeSelector->refresh(false);
+    }
+    appendLog("INFO", enabled ? "ColdHex's own engine is used for ST-Link and CMSIS-DAP probes, and probe-rs for the chips it cannot connect to yet."
+                              : "probe-rs is used for ST-Link and CMSIS-DAP probes.");
+    askCapabilities();
 }
 
 void MainWindow::onEngineDisconnected() {
@@ -1384,7 +1468,7 @@ QString MainWindow::currentProbeRsPath() const {
 }
 
 void MainWindow::onSystemCheckTriggered() {
-    auto* dialog = new SystemCheckDialog(currentProbeRsPath(), this);
+    auto* dialog = new SystemCheckDialog(setupCheck(), this);
     dialog->setAttribute(Qt::WA_DeleteOnClose);
     dialog->runCheck();
     dialog->open();

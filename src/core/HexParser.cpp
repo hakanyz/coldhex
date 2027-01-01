@@ -33,6 +33,7 @@ HexParseResult HexParser::analyzeBinFile(const QString& filePath, uint32_t baseA
     result.success = true;
     result.baseAddress = baseAddress;
     result.size = static_cast<uint32_t>(result.data.size());
+    if (!result.data.isEmpty()) result.segments.append({baseAddress, result.data});
     return result;
 }
 
@@ -135,6 +136,13 @@ HexParseResult HexParser::analyzeHexFile(const QString& filePath, bool extractDa
     result.baseAddress = lowestAddress;
     result.size = (highestAddress >= lowestAddress) ? (highestAddress - lowestAddress) : totalBytes;
 
+    for (const auto& [address, value] : byteMap) {
+        if (result.segments.isEmpty() || uint64_t(result.segments.last().address) + uint64_t(result.segments.last().data.size()) != address) {
+            result.segments.append(HexSegment{address, QByteArray()});
+        }
+        result.segments.last().data.append(static_cast<char>(value));
+    }
+
     if (extractData && result.size > 0 && result.size <= 16 * 1024 * 1024) { // Up to 16MB
         result.data.resize(result.size);
         result.data.fill(static_cast<char>(0xFF)); // Fill with flash erased state (0xFF)
@@ -219,6 +227,15 @@ HexParseResult HexParser::parseElf(const QByteArray& file, bool extractData) {
     result.baseAddress = static_cast<uint32_t>(lowest);
     result.size = static_cast<uint32_t>(highest - lowest);
 
+    if (extractData) {
+        std::sort(segments.begin(), segments.end(), [](const Segment& a, const Segment& b) { return a.address < b.address; });
+        for (const Segment& s : segments) {
+            const QByteArray bytes = file.mid(static_cast<int>(s.offset), static_cast<int>(s.size));
+            HexSegment* last = result.segments.isEmpty() ? nullptr : &result.segments.last();
+            if (last && uint64_t(last->address) + uint64_t(last->data.size()) == s.address) last->data.append(bytes);
+            else result.segments.append({s.address, bytes});
+        }
+    }
     if (extractData && result.size <= 16 * 1024 * 1024) {
         result.data.fill(static_cast<char>(0xFF), static_cast<int>(result.size));
         for (const Segment& s : segments) {

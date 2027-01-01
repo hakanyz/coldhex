@@ -52,14 +52,17 @@ public:
     // the file is not listed there or the line is malformed.
     static QString expectedChecksum(const QByteArray& sumsFile, const QString& fileName);
 
-    // The installer replaces the running program only when it was put there by the Windows
-    // installer (which leaves its uninstaller next to the program folder) and the release carries
-    // the package and its checksum.
+    // ColdHex replaces itself only when it was put there by the Windows installer (which leaves its
+    // uninstaller next to the program folder) or by the .deb package, and the release carries the
+    // package and its checksum.
     static bool isInstalledByInstaller(const QString& appDirPath);
-    static bool canInstall(const ReleaseInfo& release, Platform platform, bool installedByInstaller);
+    static bool isInstalledByPackage(const QString& appDirPath, const QString& packageLists = QStringLiteral("/var/lib/dpkg/info"));
+    static bool canInstall(const ReleaseInfo& release, Platform platform, bool installed);
 
     // What the installer is started with: silent, closing and reopening ColdHex.
     static QStringList installerArguments();
+    // For pkexec, which asks for the password: lets apt install the package and what it needs.
+    static QStringList packageInstallArguments(const QString& packagePath);
 
     static constexpr qint64 kMaxInstallerBytes = 300LL * 1024 * 1024;
 };

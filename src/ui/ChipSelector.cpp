@@ -94,10 +94,10 @@ bool ChipSelector::resolve(QString& chip) {
         return true;
     }
 
-    // Without the list from probe-rs a typed name cannot be checked; let probe-rs judge it.
+    // Without the list a typed name cannot be checked; let the engine judge it.
     if (!m_builtinChipsLoaded) return true;
 
-    const QString msg = QString("'%1' is not a chip name known to probe-rs. Pick one from the list.").arg(chip);
+    const QString msg = QString("'%1' is not a chip name ColdHex knows. Pick one from the list.").arg(chip);
     log("ERROR", msg);
     QMessageBox::warning(m_parent, "Unknown Chip", msg);
     return false;
@@ -110,7 +110,7 @@ void ChipSelector::onChipListReady(bool success, const QList<ChipEntry>& chips, 
     } else {
         m_builtinChips.clear();
         log("ERROR", QString("Chip list unavailable: %1").arg(error));
-        log("WARNING", "Chip names cannot be checked; type the exact probe-rs chip name.");
+        log("WARNING", "Chip names cannot be checked; type the exact name.");
     }
     rebuildCatalog();
 }
@@ -188,7 +188,7 @@ void ChipSelector::rebuildCatalog() {
 
 void ChipSelector::addChipFile() {
     const QString path = QFileDialog::getOpenFileName(m_parent, "Add Chip Description File", "",
-                                                      "probe-rs chip description (*.yaml *.yml);;All Files (*.*)");
+                                                      "Chip description (*.yaml *.yml);;All Files (*.*)");
     if (path.isEmpty()) return;
 
     if (m_customChipFiles.contains(path)) {
