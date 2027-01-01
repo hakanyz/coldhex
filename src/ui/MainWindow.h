@@ -134,6 +134,7 @@ private:
     void setupUpdates();
     void downloadAndInstall(const ReleaseInfo& release);
     void installUpdate(const QString& installerPath, const ReleaseInfo& release);
+    void installPackage(const QString& packagePath);
     void onUpdateAvailable(const ReleaseInfo& release, bool manual);
     void deleteProfile(const QString& name);
     bool slotAddress(int slotIndex, uint32_t& address) const;

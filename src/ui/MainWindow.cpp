@@ -253,6 +253,7 @@ void MainWindow::closeEvent(QCloseEvent* event) {
 void MainWindow::restoreSettings() {
     QSettings settings;
     const UiSettings s = AppSettings::load(settings);
+    ui->actionNativeEngine->setChecked(s.useNativeEngine && NativeEngine::isAvailable());
     if (!s.hasSaved) return;
 
     auto selectIfPresent = [](QComboBox* combo, const QString& text) {
@@ -269,7 +270,6 @@ void MainWindow::restoreSettings() {
     ui->checkVerifyAfterFlash->setChecked(s.verifyAfterFlash);
     ui->checkResetAfterFlash->setChecked(s.resetAfterFlash);
     ui->checkConnectUnderReset->setChecked(s.connectUnderReset);
-    ui->actionNativeEngine->setChecked(s.useNativeEngine && NativeEngine::isAvailable());
     ui->editSlot1Path->setText(s.slot1Path);
     if (!s.slot1Address.isEmpty()) ui->editSlot1Address->setText(s.slot1Address);
     if (!s.slot2Address.isEmpty()) ui->editSlot2Address->setText(s.slot2Address);
@@ -703,16 +703,19 @@ void MainWindow::onUpdateAvailable(const ReleaseInfo& release, bool manual) {
         return;
     }
 
-    // ColdHex replaces itself only when it was installed by the installer; a copy unpacked from the
-    // zip file is not touched, it only gets the link to the release.
-    const bool canInstall = UpdateInfo::canInstall(release, currentPlatform(),
-                                                   UpdateInfo::isInstalledByInstaller(QCoreApplication::applicationDirPath()));
+    // ColdHex replaces itself only when it was installed by the installer or the .deb package; an
+    // unpacked copy is not touched, it only gets the link to the release.
+    const QString folder = QCoreApplication::applicationDirPath();
+    const bool installed = currentPlatform() == Platform::Linux
+        ? UpdateInfo::isInstalledByPackage(folder) && !QStandardPaths::findExecutable("pkexec").isEmpty()
+        : UpdateInfo::isInstalledByInstaller(folder);
+    const bool canInstall = UpdateInfo::canInstall(release, currentPlatform(), installed);
 
     QMessageBox box(this);
     box.setWindowTitle("Update Available");
     box.setText(QString("A new version of ColdHex (%1) is available!\n\nWould you like to download it now?").arg(release.tag));
 
-    // A copy that cannot replace itself (unpacked from the zip file) gets the release page instead.
+    // A copy that cannot replace itself (unpacked from an archive) gets the release page instead.
     QPushButton* install = box.addButton(canInstall ? "Download && Install" : "View Release", QMessageBox::AcceptRole);
     box.addButton("Remind Me Later", QMessageBox::RejectRole);
     QPushButton* skip = box.addButton("Skip This Version", QMessageBox::DestructiveRole);
@@ -768,12 +771,55 @@ void MainWindow::installUpdate(const QString& installerPath, const ReleaseInfo& 
     }
 
     appendLog("INFO", QString("Installing ColdHex %1: ColdHex closes and opens again.").arg(release.version));
+    if (currentPlatform() == Platform::Linux) {
+        installPackage(installerPath);
+        return;
+    }
     if (!QProcess::startDetached(installerPath, UpdateInfo::installerArguments())) {
         QMessageBox::warning(this, "Update ColdHex", "The installer could not be started.");
         return;
     }
     close();  // saves the settings; the installer waits for ColdHex to end and starts the new version
 }
+
+// Linux: apt replaces the files while ColdHex still runs, then ColdHex starts itself again.
+void MainWindow::installPackage(const QString& packagePath) {
+    // Asked for now: afterwards the system reports the old, deleted file.
+    const QString program = QCoreApplication::applicationFilePath();
+
+    auto* progress = new QProgressDialog("Installing update...", QString(), 0, 0, this);
+    progress->setWindowTitle("ColdHex Updater");
+    progress->setWindowModality(Qt::WindowModal);
+    progress->setMinimumDuration(0);
+    progress->setValue(0);
+
+    auto* installer = new QProcess(this);
+    installer->setProcessChannelMode(QProcess::MergedChannels);
+    installer->setStandardInputFile(QProcess::nullDevice());
+    const auto end = [=](const QString& problem) {
+        progress->close();
+        progress->deleteLater();
+        installer->deleteLater();
+        if (problem.isEmpty()) {
+            if (close()) QProcess::startDetached(program, {});  // close() saves the settings first
+            return;
+        }
+        appendLog("ERROR", "The update was not installed: " + problem);
+        QMessageBox::warning(this, "Update ColdHex",
+            QString("The update was not installed:\n%1\n\nYou can install it yourself in a terminal:\nsudo apt install %2").arg(problem, packagePath));
+    };
+    connect(installer, &QProcess::errorOccurred, this, [=](QProcess::ProcessError error) {
+        if (error == QProcess::FailedToStart) end("pkexec could not be started.");
+    });
+    connect(installer, &QProcess::finished, this, [=](int exitCode, QProcess::ExitStatus status) {
+        if (status == QProcess::NormalExit && exitCode == 0) return end(QString());
+        if (exitCode == 126) return end("The password prompt was closed.");
+        const QString output = QString::fromLocal8Bit(installer->readAll()).trimmed().section('\n', -3);
+        end(output.isEmpty() ? QString("apt-get ended with code %1.").arg(exitCode) : output);
+    });
+    installer->start("pkexec", UpdateInfo::packageInstallArguments(packagePath));
+}
+
 void MainWindow::exportProfiles() {
     QSettings settings;
     const QStringList names = ProfileStore::names(settings);
@@ -1363,7 +1409,7 @@ void MainWindow::onNativeEngineToggled(bool enabled) {
         m_chipSelector->requestChips();
         m_probeSelector->refresh(false);
     }
-    appendLog("INFO", enabled ? "ColdHex's own engine (beta) is used for ST-Link and CMSIS-DAP probes."
+    appendLog("INFO", enabled ? "ColdHex's own engine is used for ST-Link and CMSIS-DAP probes, and probe-rs for the chips it cannot connect to yet."
                               : "probe-rs is used for ST-Link and CMSIS-DAP probes.");
     askCapabilities();
 }

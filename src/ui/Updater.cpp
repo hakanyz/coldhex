@@ -26,6 +26,11 @@ QNetworkRequest makeRequest(const QUrl& url, int timeoutMs) {
 }
 
 QString downloadFolder() {
+#ifdef Q_OS_LINUX
+    // The package is installed with the rights of root, so no other user may be able to swap it:
+    // a folder below the user's own, not the shared /tmp.
+    return QDir(QStandardPaths::writableLocation(QStandardPaths::CacheLocation)).filePath(QStringLiteral("update"));
+#endif
     return QDir(QStandardPaths::writableLocation(QStandardPaths::TempLocation)).filePath(QStringLiteral("ColdHex-update"));
 }
 }
@@ -158,6 +163,7 @@ void Updater::startInstallerDownload() {
     QDir folder(downloadFolder());
     if (folder.exists()) folder.removeRecursively();
     QDir().mkpath(downloadFolder());
+    QFile::setPermissions(downloadFolder(), QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner);
 
     m_installerPath = QDir(downloadFolder()).filePath(m_release.assetName);
     m_installerFile.setFileName(m_installerPath);
